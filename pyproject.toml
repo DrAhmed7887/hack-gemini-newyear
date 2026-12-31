@@ -1,16 +1,35 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "say-it-my-way"
-version = "0.1.0"
+version = "1.0.0"
 description = "Audio + 30-FPS Lip-Movement everyday speech-clarity and speaker-controlled communication repair aid for adults (18+)."
 requires-python = ">=3.11"
 dependencies = [
   "fastapi>=0.115.0",
   "google-genai>=3.11.0",
+  "httpx>=0.28.0",
+  "keyring>=25.0.0",
+  "numpy>=2.0.0",
   "pydantic>=2.10.0",
   "python-multipart>=0.0.18",
-  "uvicorn>=0.34.0",
+  "uvicorn[standard]>=0.34.0",
 ]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0.0",
+  "pytest-asyncio>=0.25.0",
+  "pytest-cov>=6.0.0",
+]
+
+[tool.setuptools.packages.find]
+include = ["backend*"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
-testpaths = ["backend/tests"]
+testpaths = ["tests/backend"]
+asyncio_default_fixture_loop_scope = "function"
+addopts = "-q"

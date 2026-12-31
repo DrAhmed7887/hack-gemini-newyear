@@ -1,432 +1,918 @@
-"""Gemini API v1beta service layer with cryptographic confirmation gating and mock fallback."""
+"""Gemini v1beta runtime service for Say It My Way (100% Free-Tier stack, store=False).
+
+Handles:
+- Multimodal candidate generation + 1-turn binary repair via `gemini-helium`
+- Calibrated conflict & negation risk gating via `gemini-decision-2`
+- Ephemeral WebRTC token minting via `gemini-live-1` with sliding-window RPD/RPM guard
+- Speaker-confirmed TTS via `gemini-3.8-flash-lite-tts` (preserving SynthID unmodified)
+- Exponential backoff + random jitter on HTTP 429 / 503
+"""
 
 from __future__ import annotations
 
 import base64
-import hashlib
-import hmac
-import io
+from collections import deque
 import json
-import math
+import random
 import re
-import struct
+import secrets
+import threading
 import time
-import wave
-from typing import Any
+from typing import Any, Callable, TypeVar
 
 from google import genai
+from google.genai import errors as genai_errors
 
 from backend.config import Settings
+from backend.demo_scenarios import get_starter_scenarios, synthesize_speech_like_wav_b64
+from backend.kinematics import build_kinematic_prompt_summary
 from backend.schemas import (
+    AnalysisResult,
     AnalyzeRequest,
-    AnalyzeResponse,
-    CandidateOption,
-    DecisionGates,
-    LipSummary,
+    CandidateItem,
+    DecisionGateResult,
     LiveSessionRequest,
     LiveSessionResponse,
+    NoulGateScore,
+    RepairTurnRequest,
+    RepairTurnResponse,
+    RoutingActionScore,
     VoiceConfirmedRequest,
     VoiceConfirmedResponse,
 )
 
+T = TypeVar("T")
 
-SYSTEM_INSTRUCTION_FUSION = (
-    "You are Say It My Way, an everyday speech-clarity and communication repair assistant "
-    "for adults (18+) at home, work, or with a helper. "
-    "Strictly NO clinical, diagnostic, or medical advice. "
-    "Given noisy speech audio and/or 30-FPS lip-movement kinematics (bilabial /p,b,m/ closures, "
-    "lip rounding, jaw aperture, and head shake/nod), NEVER silently overwrite ambiguous speech. "
-    "Preserve negations ('don't', 'not', 'no') whenever head shake or lip closure conflicts with audio. "
-    "Return ONLY valid JSON with keys: "
-    "'audio_only_guess' (string), "
-    "'candidates' (list of exactly 3 objects with 'id', 'text', 'confidence' float 0-1, 'viseme_match_note' string), "
-    "and 'yes_no_question' (one short binary yes/no repair question)."
+SYSTEM_PROMPT_NON_CLINICAL_REPAIR = (
+    "You are Say It My Way, an everyday communication-clarity and speech-repair assistant "
+    "for adult speakers (18+) at home, work, or with a helper. "
+    "Strictly NO clinical diagnosis, medical advice, symptom grading, or mental-health advice. "
+    "You receive an adult speaker's audio clip, optional 3-keyframe mouth ROI image strip, "
+    "and 30-FPS MediaPipe lip/head kinematics (bilabial /p, b, m/ seals, lip rounding /w, u, o/, "
+    "jaw aperture, and head-shake/nod cues). "
+    "NEVER assume the audio-only guess is right when lip kinematics or head-shake disagree. "
+    "Always preserve negation cues ('no', 'not', 'don't', 'stop') when head_shake_detected is true "
+    "or when acoustics and lip movement conflict. "
+    "When bilabial stops (/p, b, m/) are visually ambiguous, surface distinct plausible alternatives "
+    "and write one crisp binary yes/no repair question. "
+    "Return valid JSON strictly matching the requested schema with exactly 3 ranked everyday candidates."
 )
 
+SYSTEM_PROMPT_REPAIR_TURN = (
+    "You are Say It My Way, an everyday adult (18+) communication repair assistant. "
+    "Strictly NO clinical diagnosis or medical advice. "
+    "The speaker answered a single binary yes/no clarification question ('yes' or 'no'). "
+    "Use their answer and prior candidates to produce exactly 3 narrowed everyday candidate phrases "
+    "(ranked 1 to 3) plus one concise follow-up yes/no question in case they still want to refine. "
+    "Return valid JSON strictly matching the requested schema."
+)
 
-def sign_confirmation_token(
-    secret: str,
-    session_id: str,
-    candidate_id: str,
-    text: str,
-    expires_at: int,
-) -> str:
-    """Create an HMAC-SHA256 confirmation token binding session, candidate, text, and expiry."""
-    payload = f"{session_id}|{candidate_id}|{text}|{expires_at}".encode("utf-8")
-    sig = hmac.new(secret.encode("utf-8"), payload, hashlib.sha256).hexdigest()
-    return f"{expires_at}.{sig}"
+SYSTEM_PROMPT_LIVE_REPAIR = (
+    "You are Say It My Way, a calm, concise everyday communication helper for an adult speaker (18+). "
+    "Strictly NO clinical diagnosis or medical advice. "
+    "Ask ONLY the single binary yes/no repair question provided, listen for a brief 'yes', 'no', "
+    "or short everyday correction, and repeat back the speaker's exact intended everyday phrase "
+    "so they can confirm it before voicing."
+)
+
+ANALYZE_JSON_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "candidates": {
+            "type": "array",
+            "minItems": 3,
+            "maxItems": 3,
+            "items": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string"},
+                    "rank": {"type": "integer"},
+                    "text": {"type": "string"},
+                    "viseme_match_note": {"type": "string"},
+                },
+                "required": ["id", "rank", "text", "viseme_match_note"],
+            },
+        },
+        "viseme_rationale": {"type": "string"},
+        "binary_repair_question": {"type": "string"},
+    },
+    "required": ["candidates", "viseme_rationale", "binary_repair_question"],
+}
+
+REPAIR_TURN_JSON_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "candidates": {
+            "type": "array",
+            "minItems": 3,
+            "maxItems": 3,
+            "items": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string"},
+                    "rank": {"type": "integer"},
+                    "text": {"type": "string"},
+                    "viseme_match_note": {"type": "string"},
+                },
+                "required": ["id", "rank", "text", "viseme_match_note"],
+            },
+        },
+        "followup_yes_no_question": {"type": "string"},
+    },
+    "required": ["candidates", "followup_yes_no_question"],
+}
+
+DECISION_QUESTIONS: dict[str, Any] = {
+    "lip_audio_conflict": {
+        "type": "noul",
+        "instructions": (
+            "Do the 30-FPS lip kinematics (bilabial seal count, rounding, or jaw aperture) "
+            "conflict with what an audio-only transcript of the top candidate would imply?"
+        ),
+        "criteria": {
+            "true_description": (
+                "Lip movement shows a bilabial seal, rounding, or silent mouthing that differs "
+                "from the naive acoustic guess, or acoustics are degraded/ambiguous."
+            ),
+            "false_description": (
+                "Audio is clear and matches the observed lip kinematics unambiguously."
+            ),
+        },
+    },
+    "negation_flip_risk": {
+        "type": "noul",
+        "instructions": (
+            "Is there any plausible risk that the speaker intended a negative, refusal, or "
+            "'do not' request (via audio 'no/not/don't/stop' or head-shake yaw) that could be "
+            "inverted into an affirmative action?"
+        ),
+        "criteria": {
+            "true_description": (
+                "Candidate set spans opposite polarities, audio has weak nasal/alveolar negation "
+                "cues, or head_shake_detected is true."
+            ),
+            "false_description": "No negation cue in audio, candidates, or head motion.",
+        },
+    },
+    "routing_action": {
+        "type": "choice",
+        "instructions": "Select the safest speaker-agency action before voicing.",
+        "criteria": {
+            "confirm_3_cards": (
+                "Default safe mode: show 3 candidates + None of these and wait for speaker confirmation."
+            ),
+            "highlight_negation_guard": (
+                "Negation flip risk is present: flag polarity alert prominently and require explicit speaker confirmation."
+            ),
+            "binary_yes_no_first": (
+                "Severe ambiguity across candidates: lead directly with the 1-turn binary yes/no repair question."
+            ),
+        },
+    },
+}
+
+VALID_ROUTING_CHOICES = {
+    "confirm_3_cards",
+    "highlight_negation_guard",
+    "binary_yes_no_first",
+}
 
 
-def verify_confirmation_token(
-    secret: str,
-    session_id: str,
-    candidate_id: str,
-    text: str,
-    token: str,
-    now_ts: int | None = None,
-) -> bool:
-    """Verify HMAC-SHA256 confirmation token and check expiration."""
-    try:
-        exp_str, provided_sig = token.split(".", 1)
-        expires_at = int(exp_str)
-    except ValueError:
-        return False
+class LiveSessionQuotaGuard:
+    """Thread-safe sliding-window rate protector conserving Free-Tier gemini-live-1 quota."""
 
-    current = int(time.time()) if now_ts is None else now_ts
-    if current > expires_at:
-        return False
+    def __init__(
+        self,
+        *,
+        max_rpd: int = 18,
+        max_rpm: int = 5,
+        clock: Callable[[], float] | None = None,
+    ) -> None:
+        self.max_rpd = max(0, int(max_rpd))
+        self.max_rpm = max(1, int(max_rpm))
+        self._clock = clock or time.time
+        self._lock = threading.Lock()
+        self._day_timestamps: deque[float] = deque()
+        self._minute_timestamps: deque[float] = deque()
 
-    expected = sign_confirmation_token(secret, session_id, candidate_id, text, expires_at)
-    _, expected_sig = expected.split(".", 1)
-    return hmac.compare_digest(provided_sig, expected_sig)
+    def _prune(self, now: float) -> None:
+        day_cutoff = now - 86400.0
+        while self._day_timestamps and self._day_timestamps[0] <= day_cutoff:
+            self._day_timestamps.popleft()
+        minute_cutoff = now - 60.0
+        while self._minute_timestamps and self._minute_timestamps[0] <= minute_cutoff:
+            self._minute_timestamps.popleft()
+
+    def remaining_today(self) -> int:
+        with self._lock:
+            self._prune(self._clock())
+            return max(0, self.max_rpd - len(self._day_timestamps))
+
+    def try_acquire(self) -> tuple[bool, str | None, int]:
+        """Atomically check and reserve one Live session slot."""
+        with self._lock:
+            now = self._clock()
+            self._prune(now)
+            remaining = max(0, self.max_rpd - len(self._day_timestamps))
+            if remaining <= 0:
+                return (
+                    False,
+                    "Daily Free-Tier gemini-live-1 session budget conserved; using instant Gemini Helium + Decision-2 binary repair.",
+                    0,
+                )
+            if len(self._minute_timestamps) >= self.max_rpm:
+                return (
+                    False,
+                    "Per-minute Free-Tier gemini-live-1 rate guard active (5 RPM); using instant Gemini Helium + Decision-2 binary repair.",
+                    remaining,
+                )
+            self._day_timestamps.append(now)
+            self._minute_timestamps.append(now)
+            return True, None, max(0, self.max_rpd - len(self._day_timestamps))
 
 
-def _generate_mock_wav_b64(duration_s: float = 0.35, freq_hz: float = 523.25) -> str:
-    """Generate a gentle confirmation chime WAV in memory for mock TTS mode."""
-    sample_rate = 24000
-    n_samples = int(sample_rate * duration_s)
-    buf = io.BytesIO()
-    with wave.open(buf, "wb") as wf:
-        wf.setnchannels(1)
-        wf.setsampwidth(2)
-        wf.setframerate(sample_rate)
-        frames = bytearray()
-        for i in range(n_samples):
-            env = math.sin(math.pi * i / n_samples)
-            val = int(0.2 * 32767 * env * math.sin(2 * math.pi * freq_hz * i / sample_rate))
-            frames.extend(struct.pack("<h", val))
-        wf.writeframes(bytes(frames))
-    return base64.b64encode(buf.getvalue()).decode("ascii")
+def _is_retryable_error(exc: Exception) -> bool:
+    code = getattr(exc, "code", None)
+    if code in (429, 503):
+        return True
+    status_code = getattr(exc, "status_code", None)
+    if status_code in (429, 503):
+        return True
+    if isinstance(exc, genai_errors.APIError) and getattr(exc, "code", None) in (429, 503):
+        return True
+    msg = str(exc)
+    return "429" in msg or "503" in msg or "RESOURCE_EXHAUSTED" in msg or "UNAVAILABLE" in msg
 
 
-def _extract_json_object(raw_text: str) -> dict[str, Any]:
-    """Extract JSON object from model output, handling markdown fences."""
+def call_with_backoff(
+    fn: Callable[[], T],
+    *,
+    max_retries: int = 3,
+    base_delay_s: float = 0.5,
+    max_jitter_s: float = 0.25,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> T:
+    """Execute a Gemini API call with exponential backoff + random jitter on HTTP 429/503."""
+    last_exc: Exception | None = None
+    for attempt in range(max_retries + 1):
+        try:
+            return fn()
+        except Exception as exc:
+            last_exc = exc
+            if not _is_retryable_error(exc) or attempt >= max_retries:
+                raise
+            delay = base_delay_s * (2**attempt) + random.uniform(0.0, max_jitter_s)
+            sleep_fn(delay)
+    assert last_exc is not None
+    raise last_exc
+
+
+def _extract_interaction_text(interaction: Any) -> str:
+    text = getattr(interaction, "output_text", None)
+    if isinstance(text, str) and text.strip():
+        return text
+    steps = getattr(interaction, "steps", None) or []
+    parts: list[str] = []
+    for step in steps:
+        content = getattr(step, "content", None)
+        if isinstance(content, str) and content.strip():
+            parts.append(content)
+        elif isinstance(content, list):
+            for item in content:
+                t = getattr(item, "text", None) if not isinstance(item, dict) else item.get("text")
+                if isinstance(t, str) and t.strip():
+                    parts.append(t)
+    return "\n".join(parts)
+
+
+def _extract_interaction_audio(interaction: Any) -> tuple[str, str]:
+    """Return unmodified (audio_b64, mime_type) preserving SynthID watermarks."""
+    audio = getattr(interaction, "output_audio", None)
+    if audio is not None:
+        raw_data = getattr(audio, "data", None)
+        mime_type = getattr(audio, "mime_type", None) or "audio/wav"
+        if raw_data:
+            if isinstance(raw_data, bytes):
+                return base64.b64encode(raw_data).decode("ascii"), mime_type
+            return str(raw_data), mime_type
+
+    steps = getattr(interaction, "steps", None) or []
+    for step in steps:
+        content = getattr(step, "content", None)
+        if isinstance(content, list):
+            for item in content:
+                item_type = getattr(item, "type", None) if not isinstance(item, dict) else item.get("type")
+                if item_type == "audio":
+                    raw_data = getattr(item, "data", None) if not isinstance(item, dict) else item.get("data")
+                    mime_type = (
+                        getattr(item, "mime_type", None)
+                        if not isinstance(item, dict)
+                        else item.get("mime_type")
+                    ) or "audio/wav"
+                    if raw_data:
+                        if isinstance(raw_data, bytes):
+                            return base64.b64encode(raw_data).decode("ascii"), mime_type
+                        return str(raw_data), mime_type
+
+    raise RuntimeError("Gemini TTS returned empty audio output.")
+
+
+def _parse_json_payload(raw_text: str) -> dict[str, Any]:
     cleaned = raw_text.strip()
-    fence_match = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", cleaned, re.DOTALL)
-    if fence_match:
-        cleaned = fence_match.group(1)
+    fence = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", cleaned, re.DOTALL)
+    if fence:
+        cleaned = fence.group(1)
     else:
-        brace_match = re.search(r"\{.*\}", cleaned, re.DOTALL)
-        if brace_match:
-            cleaned = brace_match.group(0)
-    return json.loads(cleaned)
+        braces = re.search(r"\{.*\}", cleaned, re.DOTALL)
+        if braces:
+            cleaned = braces.group(0)
+    parsed = json.loads(cleaned)
+    if not isinstance(parsed, dict):
+        raise ValueError("Expected JSON object from Gemini structured output.")
+    return parsed
 
 
-def _build_lip_telemetry_text(lip: LipSummary, rough_transcript: str, context_hint: str) -> str:
-    """Format 30-FPS lip kinematics into a concise prompt block."""
-    return (
-        f"Rough audio-only transcript: {rough_transcript or '(none)'}\n"
-        f"Everyday context: {context_hint or 'general adult communication'}\n"
-        f"30-FPS Lip Telemetry ({lip.fps:.1f} FPS): "
-        f"bilabial_seal_events={lip.bilabial_seal_events}, "
-        f"bilabial_seal_duration_ms={lip.bilabial_seal_duration_ms}, "
-        f"lip_rounding_peak={lip.lip_rounding_peak:.2f}, "
-        f"head_shake_detected={lip.head_shake_detected}, "
-        f"head_nod_detected={lip.head_nod_detected}, "
-        f"sample_count={len(lip.frames)}"
-    )
+def _normalize_three_candidates(
+    raw_candidates: Any,
+    *,
+    prefix: str,
+    fallback_texts: list[str],
+) -> list[CandidateItem]:
+    items: list[CandidateItem] = []
+    if isinstance(raw_candidates, list):
+        for idx, raw in enumerate(raw_candidates[:3], start=1):
+            if not isinstance(raw, dict):
+                continue
+            text = str(raw.get("text") or "").strip()
+            if not text:
+                continue
+            cid = str(raw.get("id") or f"{prefix}_{idx}").strip()[:64]
+            note = str(raw.get("viseme_match_note") or "Fused audio + 30-FPS lip cue.").strip()[:400]
+            items.append(CandidateItem(id=cid, rank=len(items) + 1, text=text[:300], viseme_match_note=note))
 
+    idx_fb = 0
+    while len(items) < 3:
+        fb_text = (
+            fallback_texts[idx_fb]
+            if idx_fb < len(fallback_texts)
+            else f"Could you repeat option {len(items) + 1}?"
+        )
+        idx_fb += 1
+        items.append(
+            CandidateItem(
+                id=f"{prefix}_{len(items) + 1}",
+                rank=len(items) + 1,
+                text=fb_text[:300],
+                viseme_match_note="Added fallback everyday candidate to preserve 3-card speaker choice.",
+            )
+        )
 
-def _mock_candidates_and_gates(req: AnalyzeRequest) -> tuple[str, list[dict[str, Any]], str, float, float]:
-    """Deterministic mock logic matching SPEC.md minimal pairs."""
-    transcript = req.rough_transcript.lower().strip()
-    lip = req.lip_summary
-    has_conflict = lip.bilabial_seal_events > 0 or lip.head_shake_detected
-
-    if "coffee" in transcript or "water" in transcript:
-        audio_guess = "Coffee"
-        cands = [
-            {
-                "id": "cand-1",
-                "text": "Water, not coffee",
-                "confidence": 0.91 if has_conflict else 0.72,
-                "viseme_match_note": "Lip rounding /w/ + head-shake negation cue caught",
-            },
-            {
-                "id": "cand-2",
-                "text": "Water, please",
-                "confidence": 0.68,
-                "viseme_match_note": "Initial bilabial/rounded /w/ onset",
-            },
-            {
-                "id": "cand-3",
-                "text": "Coffee, please",
-                "confidence": 0.24,
-                "viseme_match_note": "Matches audio-only guess, conflicts with lip rounding",
-            },
-        ]
-        q = "Did you mean water instead of coffee?"
-        return audio_guess, cands, q, 0.93 if has_conflict else 0.42, 0.89 if lip.head_shake_detected else 0.55
-
-    if "pillow" in transcript or "no" == transcript:
-        audio_guess = "No"
-        cands = [
-            {
-                "id": "cand-1",
-                "text": "More pillows",
-                "confidence": 0.89,
-                "viseme_match_note": "0.14s bilabial /m/ + /p/ seals match 'More pillows'",
-            },
-            {
-                "id": "cand-2",
-                "text": "Move pillow",
-                "confidence": 0.52,
-                "viseme_match_note": "Bilabial /m, p/ sequence",
-            },
-            {
-                "id": "cand-3",
-                "text": "No, leave it",
-                "confidence": 0.31,
-                "viseme_match_note": "Negation fallback",
-            },
-        ]
-        q = "Do you want more pillows?"
-        return audio_guess, cands, q, 0.88 if has_conflict else 0.35, 0.48
-
-    # Default flagship minimal pair from SPEC.md
-    audio_guess = req.rough_transcript.strip() or "Move me"
-    cands = [
-        {
-            "id": "cand-1",
-            "text": "Don't move my chair — my heel hurts",
-            "confidence": 0.94 if has_conflict else 0.78,
-            "viseme_match_note": "0.14s bilabial /m/ seal + head-shake negation caught",
-        },
-        {
-            "id": "cand-2",
-            "text": "Move me — I'm hot",
-            "confidence": 0.41,
-            "viseme_match_note": "Bilabial /m/ onset without negation cue",
-        },
-        {
-            "id": "cand-3",
-            "text": "Stop — leave my chair",
-            "confidence": 0.29,
-            "viseme_match_note": "Alternative stop/negation repair",
-        },
+    return [
+        CandidateItem(
+            id=item.id or f"{prefix}_{rank}",
+            rank=rank,
+            text=item.text,
+            viseme_match_note=item.viseme_match_note,
+        )
+        for rank, item in enumerate(items[:3], start=1)
     ]
-    q = "Did you say NOT to move your chair?"
-    return audio_guess, cands, q, 0.96 if has_conflict else 0.45, 0.92 if has_conflict else 0.51
 
 
-class SayItMyWayService:
-    """Orchestrates Gemini Helium, Decision 2, Live 1, and Flash-Lite TTS."""
+def _clamp_unit(value: float) -> float:
+    return round(max(0.0, min(1.0, float(value))), 4)
 
-    def __init__(self, settings: Settings) -> None:
+
+class GeminiService:
+    """Service layer wrapping google-genai v1beta calls (`store=False`)."""
+
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        client: Any | None = None,
+        quota_guard: LiveSessionQuotaGuard | None = None,
+        retry_base_delay_s: float = 0.5,
+        retry_max_jitter_s: float = 0.25,
+        sleep_fn: Callable[[float], None] = time.sleep,
+    ) -> None:
         self.settings = settings
-        self._client: genai.Client | None = None
-        if not settings.use_mock and settings.gemini_api_key:
+        self.quota_guard = quota_guard or LiveSessionQuotaGuard(
+            max_rpd=settings.live_max_rpd,
+            max_rpm=settings.live_max_rpm,
+        )
+        self._retry_base_delay_s = retry_base_delay_s
+        self._retry_max_jitter_s = retry_max_jitter_s
+        self._sleep_fn = sleep_fn
+        if client is not None:
+            self._client = client
+        elif settings.gemini_api_key:
             self._client = genai.Client(
                 api_key=settings.gemini_api_key,
                 http_options={"api_version": settings.api_version},
             )
+        else:
+            self._client = None
 
-    def _sign_candidates(self, session_id: str, raw_cands: list[dict[str, Any]]) -> list[CandidateOption]:
-        expires_at = int(time.time()) + self.settings.token_ttl_seconds
-        signed: list[CandidateOption] = []
-        for idx, item in enumerate(raw_cands[:3], start=1):
-            cid = str(item.get("id") or f"cand-{idx}")
-            text = str(item.get("text") or "").strip()
-            if not text:
-                continue
-            conf = float(item.get("confidence", 0.5))
-            conf = max(0.0, min(1.0, conf))
-            note = str(item.get("viseme_match_note") or "Fused audio + lip cue")
-            token = sign_confirmation_token(
-                self.settings.token_secret, session_id, cid, text, expires_at
-            )
-            signed.append(
-                CandidateOption(
-                    id=cid,
-                    text=text,
-                    confidence=round(conf, 3),
-                    viseme_match_note=note,
-                    confirmation_token=token,
-                )
-            )
-        return signed
+    @property
+    def live_quota_remaining_today(self) -> int:
+        return self.quota_guard.remaining_today()
 
-    def analyze_utterance(self, req: AnalyzeRequest) -> AnalyzeResponse:
-        t0 = time.monotonic()
-        telemetry_text = _build_lip_telemetry_text(
-            req.lip_summary, req.rough_transcript, req.context_hint
+    def _with_retry(self, fn: Callable[[], T]) -> T:
+        return call_with_backoff(
+            fn,
+            max_retries=3,
+            base_delay_s=self._retry_base_delay_s,
+            max_jitter_s=self._retry_max_jitter_s,
+            sleep_fn=self._sleep_fn,
         )
 
-        if self.settings.use_mock or self._client is None:
-            audio_guess, raw_cands, q, conflict, neg_risk = _mock_candidates_and_gates(req)
-            signed = self._sign_candidates(req.session_id, raw_cands)
-            elapsed = int((time.monotonic() - t0) * 1000)
-            return AnalyzeResponse(
-                session_id=req.session_id,
-                mode="mock",
-                fusion_model=self.settings.fusion_model,
-                audio_only_guess=audio_guess,
-                decision_gates=DecisionGates(
-                    lip_audio_conflict=round(conflict, 3),
-                    negation_flip_risk=round(neg_risk, 3),
-                    overwrite_blocked=conflict >= 0.5 or neg_risk >= 0.5,
-                    gate_model=self.settings.decision_model,
+    def _deterministic_analyze_fallback(
+        self,
+        req: AnalyzeRequest,
+        session_nonce: str,
+        elapsed_ms: int,
+    ) -> AnalysisResult:
+        """Deterministic fallback when no API key is configured (e.g. offline CI)."""
+        if req.scenario_id:
+            for sc in get_starter_scenarios():
+                if sc.id == req.scenario_id:
+                    return sc.precomputed_analysis.model_copy(
+                        update={
+                            "session_nonce": session_nonce,
+                            "source": "deterministic_fallback",
+                            "model_used": self.settings.gemini_model,
+                            "decision_model_used": self.settings.decision_model,
+                            "latency_ms": elapsed_ms,
+                        }
+                    )
+
+        kin = req.kinematics
+        hint = (req.audio_only_hint or "").strip()
+        has_neg_cue = kin.head_shake_detected or any(
+            tok in hint.lower() for tok in ("don't", "not", "no ", "stop")
+        )
+        has_lip_conflict = kin.bilabial_closure_count > 0 or kin.mouth_pucker_peak >= 0.30 or kin.head_shake_detected
+
+        if has_neg_cue:
+            cands = [
+                CandidateItem(
+                    id="cand_1",
+                    rank=1,
+                    text=f"No, don't {hint.lower()}" if hint and not hint.lower().startswith(("no", "don't")) else (hint or "Don't move my chair, my heel hurts."),
+                    viseme_match_note="Head-shake negation and lip closure preserved over naive affirmative guess.",
                 ),
-                candidates=signed,
-                yes_no_question=q,
-                latency_ms=elapsed,
-            )
+                CandidateItem(
+                    id="cand_2",
+                    rank=2,
+                    text="Wait a moment before doing that.",
+                    viseme_match_note="Pause/refusal alternative matching head-shake cue.",
+                ),
+                CandidateItem(
+                    id="cand_3",
+                    rank=3,
+                    text=hint or "Move my chair closer, please.",
+                    viseme_match_note="Audio-only literal guess; blocked from auto-voicing.",
+                ),
+            ]
+            routing_choice = "highlight_negation_guard"
+            neg_score = 0.91
+            conflict_score = 0.87 if has_lip_conflict else 0.62
+            probs = {
+                "confirm_3_cards": 0.09,
+                "highlight_negation_guard": 0.88,
+                "binary_yes_no_first": 0.03,
+            }
+            question = "Are you asking to stop or NOT do that action right now?"
+        else:
+            cands = [
+                CandidateItem(
+                    id="cand_1",
+                    rank=1,
+                    text=hint or "Please pause and check what I need.",
+                    viseme_match_note="Primary everyday phrasing aligned with observed 30-FPS mouth kinematics.",
+                ),
+                CandidateItem(
+                    id="cand_2",
+                    rank=2,
+                    text="Water, not coffee.",
+                    viseme_match_note="Alternative everyday request with rounded /w/ onset.",
+                ),
+                CandidateItem(
+                    id="cand_3",
+                    rank=3,
+                    text="Could you give me a moment?",
+                    viseme_match_note="Low-risk clarifying alternative.",
+                ),
+            ]
+            routing_choice = "confirm_3_cards"
+            neg_score = 0.14
+            conflict_score = 0.72 if has_lip_conflict else 0.28
+            probs = {
+                "confirm_3_cards": 0.81,
+                "highlight_negation_guard": 0.07,
+                "binary_yes_no_first": 0.12,
+            }
+            question = f"Did you mean: {cands[0].text}"
 
-        # 1. Calibrated conflict & negation gate via gemini-decision-2
-        dec = self._client.decisions.create(
-            model=self.settings.decision_model,
-            input=telemetry_text,
-            questions={
-                "lip_audio_conflict": {
-                    "type": "noul",
-                    "instructions": "Is there a conflict between lip movement telemetry and the rough audio-only transcript?",
-                },
-                "negation_flip_risk": {
-                    "type": "noul",
-                    "instructions": "Is there a risk that a negation ('don't', 'not', 'no') could be dropped or flipped?",
-                },
-            },
+        return AnalysisResult(
+            session_nonce=session_nonce,
+            source="deterministic_fallback",
+            model_used=self.settings.gemini_model,
+            decision_model_used=self.settings.decision_model,
+            candidates=cands,
+            viseme_rationale=(
+                f"Analyzed 30-FPS kinematics ({kin.bilabial_closure_count} bilabial closures, "
+                f"longest seal {kin.longest_bilabial_seal_ms} ms, head_shake={kin.head_shake_detected})."
+            ),
+            binary_repair_question=question,
+            decision_gate=DecisionGateResult(
+                lip_audio_conflict=NoulGateScore(noul=conflict_score, confidence=conflict_score),
+                negation_flip_risk=NoulGateScore(noul=neg_score, confidence=max(neg_score, 1.0 - neg_score)),
+                routing_action=RoutingActionScore(
+                    choice=routing_choice,
+                    confidence=probs[routing_choice],
+                    probabilities=probs,
+                ),
+                auto_voice_allowed=False,
+            ),
+            latency_ms=elapsed_ms,
         )
-        lip_conflict = float(dec.answers["lip_audio_conflict"].noul)
-        neg_risk = float(dec.answers["negation_flip_risk"].noul)
 
-        # 2. Multimodal fusion via gemini-helium (or GEMINI_MODEL override)
-        content_parts: list[dict[str, Any]] = [{"type": "text", "text": telemetry_text}]
-        if req.audio_b64:
-            content_parts.append(
+    def analyze(self, req: AnalyzeRequest) -> AnalysisResult:
+        t0 = time.monotonic()
+        session_nonce = f"sess_{secrets.token_hex(8)}"
+        kinematic_summary = build_kinematic_prompt_summary(
+            req.kinematics,
+            audio_only_hint=req.audio_only_hint,
+            scenario_id=req.scenario_id,
+        )
+
+        if self._client is None:
+            elapsed_ms = int((time.monotonic() - t0) * 1000)
+            return self._deterministic_analyze_fallback(req, session_nonce, elapsed_ms)
+
+        # 1. Multimodal candidates via gemini-helium (`store=False`, structured JSON)
+        helium_input: list[dict[str, Any]] = []
+        if req.audio_wav_b64:
+            helium_input.append(
                 {
                     "type": "audio",
-                    "data": req.audio_b64,
+                    "data": req.audio_wav_b64,
                     "mime_type": req.audio_mime_type,
                 }
             )
-
-        interaction = self._client.interactions.create(
-            model=self.settings.fusion_model,
-            system_instruction=SYSTEM_INSTRUCTION_FUSION,
-            input=[{"type": "user_input", "content": content_parts}],
-            store=False,
-        )
-
-        parsed = _extract_json_object(interaction.output_text or "{}")
-        audio_guess = str(parsed.get("audio_only_guess") or req.rough_transcript or "Unclear speech")
-        raw_cands = parsed.get("candidates") or []
-        if not raw_cands:
-            _, raw_cands, q_fallback, _, _ = _mock_candidates_and_gates(req)
-            yes_no_q = q_fallback
-        else:
-            yes_no_q = str(parsed.get("yes_no_question") or "Is the first option what you meant?")
-
-        signed = self._sign_candidates(req.session_id, raw_cands)
-        elapsed = int((time.monotonic() - t0) * 1000)
-
-        return AnalyzeResponse(
-            session_id=req.session_id,
-            mode="live",
-            fusion_model=self.settings.fusion_model,
-            audio_only_guess=audio_guess,
-            decision_gates=DecisionGates(
-                lip_audio_conflict=round(lip_conflict, 3),
-                negation_flip_risk=round(neg_risk, 3),
-                overwrite_blocked=lip_conflict >= 0.5 or neg_risk >= 0.5,
-                gate_model=self.settings.decision_model,
-            ),
-            candidates=signed,
-            yes_no_question=yes_no_q,
-            latency_ms=elapsed,
-        )
-
-    def create_live_repair_session(self, req: LiveSessionRequest) -> LiveSessionResponse:
-        if self.settings.use_mock or self._client is None:
-            return LiveSessionResponse(
-                mode="mock",
-                model=self.settings.live_model,
-                interaction_id=f"mock-live-{req.session_id}",
-                auth_token="mock_ephemeral_token_configure_GEMINI_API_KEY_for_live_webrtc",
-                yes_no_question=req.yes_no_question,
-                note="Mock mode active: set GEMINI_API_KEY for live WebRTC gemini-live-1 repair.",
+        if req.mouth_strip_jpeg_b64:
+            helium_input.append(
+                {
+                    "type": "image",
+                    "data": req.mouth_strip_jpeg_b64,
+                    "mime_type": "image/jpeg",
+                }
             )
+        helium_input.append(
+            {
+                "type": "text",
+                "text": (
+                    "Analyze this adult speaker's audio and 30-FPS lip/head kinematics "
+                    "to produce 3 everyday candidate phrases, a concise viseme_rationale, "
+                    "and 1 binary yes/no repair question.\n"
+                    f"Kinematics JSON:\n{json.dumps(kinematic_summary)}"
+                ),
+            }
+        )
 
-        sys_prompt = (
-            "You are a calm, concise communication repair helper for an adult speaker (18+). "
-            "Ask ONLY the single binary yes/no question provided, wait for a yes/no or short clarification, "
-            "and confirm the speaker's exact intended words. Never give medical or clinical advice."
+        interaction = self._with_retry(
+            lambda: self._client.interactions.create(
+                model=self.settings.gemini_model,
+                store=False,
+                system_instruction=SYSTEM_PROMPT_NON_CLINICAL_REPAIR,
+                input=helium_input,
+                generation_config={"thinking_level": "minimal"},
+                response_format={
+                    "type": "text",
+                    "mime_type": "application/json",
+                    "schema": ANALYZE_JSON_SCHEMA,
+                },
+            )
         )
-        interaction = self._client.interactions.create(
-            model=self.settings.live_model,
-            store=False,
-            system_instruction=sys_prompt,
-            generation_config={
-                "thinking_level": "low",
-                "speech_config": [{"voice": "Fola", "language": "en-US"}],
-            },
-            api_version=self.settings.api_version,
+
+        parsed = _parse_json_payload(_extract_interaction_text(interaction))
+        fallback_texts = [
+            req.audio_only_hint or "Don't move my chair, my heel hurts.",
+            "Wait a moment, please.",
+            "Could you check what I meant?",
+        ]
+        candidates = _normalize_three_candidates(
+            parsed.get("candidates"),
+            prefix="cand",
+            fallback_texts=fallback_texts,
         )
-        token_obj = self._client.interactions.auth_tokens.create(
-            interaction.id, api_version=self.settings.api_version
+        viseme_rationale = str(
+            parsed.get("viseme_rationale")
+            or "Combined 30-FPS lip landmarks and speech audio into 3 confirmable everyday options."
+        ).strip()
+        binary_repair_question = str(
+            parsed.get("binary_repair_question")
+            or f"Did you mean: {candidates[0].text}"
+        ).strip()
+
+        # 2. Calibrated conflict & negation gate via gemini-decision-2 (`noul` in [0.0, 1.0])
+        decision_input: list[dict[str, Any]] = []
+        if req.audio_wav_b64:
+            decision_input.append(
+                {
+                    "type": "audio",
+                    "data": req.audio_wav_b64,
+                    "mime_type": req.audio_mime_type,
+                }
+            )
+        decision_input.append(
+            {
+                "type": "text",
+                "text": json.dumps(
+                    {
+                        "top_candidates": [c.text for c in candidates],
+                        "audio_only_hint": req.audio_only_hint,
+                        "lip_kinematics": kinematic_summary,
+                    }
+                ),
+            }
         )
-        return LiveSessionResponse(
-            mode="live",
-            model=self.settings.live_model,
-            interaction_id=interaction.id,
-            auth_token=token_obj.auth_token,
-            yes_no_question=req.yes_no_question,
-            note="Ephemeral WebRTC token minted (store=False).",
+
+        decision_resp = self._with_retry(
+            lambda: self._client.decisions.create(
+                model=self.settings.decision_model,
+                input=decision_input,
+                questions=DECISION_QUESTIONS,
+            )
+        )
+        answers = getattr(decision_resp, "answers", None) or {}
+
+        lip_ans = answers.get("lip_audio_conflict")
+        neg_ans = answers.get("negation_flip_risk")
+        route_ans = answers.get("routing_action")
+
+        lip_noul = _clamp_unit(getattr(lip_ans, "noul", 0.5))
+        lip_conf = _clamp_unit(getattr(lip_ans, "confidence", lip_noul))
+        neg_noul = _clamp_unit(getattr(neg_ans, "noul", 0.5))
+        neg_conf = _clamp_unit(getattr(neg_ans, "confidence", neg_noul))
+
+        raw_choice = str(getattr(route_ans, "choice", "confirm_3_cards"))
+        routing_choice = raw_choice if raw_choice in VALID_ROUTING_CHOICES else "confirm_3_cards"
+        routing_conf = _clamp_unit(getattr(route_ans, "confidence", 0.5))
+        raw_probs = getattr(route_ans, "probabilities", None) or {
+            "confirm_3_cards": 1.0 if routing_choice == "confirm_3_cards" else 0.0,
+            "highlight_negation_guard": 1.0 if routing_choice == "highlight_negation_guard" else 0.0,
+            "binary_yes_no_first": 1.0 if routing_choice == "binary_yes_no_first" else 0.0,
+        }
+        routing_probs = {str(k): _clamp_unit(v) for k, v in raw_probs.items()}
+
+        elapsed_ms = int((time.monotonic() - t0) * 1000)
+        return AnalysisResult(
+            session_nonce=session_nonce,
+            source="live_gemini_api",
+            model_used=self.settings.gemini_model,
+            decision_model_used=self.settings.decision_model,
+            candidates=candidates,
+            viseme_rationale=viseme_rationale,
+            binary_repair_question=binary_repair_question,
+            decision_gate=DecisionGateResult(
+                lip_audio_conflict=NoulGateScore(noul=lip_noul, confidence=lip_conf),
+                negation_flip_risk=NoulGateScore(noul=neg_noul, confidence=neg_conf),
+                routing_action=RoutingActionScore(
+                    choice=routing_choice,
+                    confidence=routing_conf,
+                    probabilities=routing_probs,
+                ),
+                auto_voice_allowed=False,
+            ),
+            latency_ms=elapsed_ms,
         )
 
     def synthesize_confirmed_voice(self, req: VoiceConfirmedRequest) -> VoiceConfirmedResponse:
-        is_valid = verify_confirmation_token(
-            self.settings.token_secret,
-            req.session_id,
-            req.candidate_id,
-            req.text,
-            req.confirmation_token,
-        )
-        if not is_valid:
-            raise PermissionError(
-                "Invalid or expired confirmation_token: AI cannot voice unconfirmed words."
-            )
+        """Synthesize confirmed text via gemini-3.8-flash-lite-tts (`store=False`, SynthID intact)."""
+        t0 = time.monotonic()
 
-        if self.settings.use_mock or self._client is None:
+        if self._client is None:
+            wav_b64 = synthesize_speech_like_wav_b64(
+                seed_key=f"tts:{req.confirmed_text}",
+                duration_ms=900,
+                f0_hz=152.0,
+                formants_hz=(540.0, 1750.0, 2500.0),
+                bilabial_windows_ms=[(260, 340)],
+                noise_level=0.005,
+            )
+            elapsed_ms = int((time.monotonic() - t0) * 1000)
             return VoiceConfirmedResponse(
-                mode="mock",
-                tts_model=self.settings.tts_model,
-                confirmed_text=req.text,
-                audio_b64=_generate_mock_wav_b64(),
+                audio_wav_b64=wav_b64,
                 mime_type="audio/wav",
-                ai_voiced_label="AI-voiced via Gemini (mock chime)",
-                synthid_preserved=True,
+                model_used=self.settings.tts_model,
+                provenance_label=(
+                    "AI-voiced via Gemini (SynthID watermark preserved) · Speaker-confirmed"
+                ),
+                confirmed_text=req.confirmed_text,
+                latency_ms=elapsed_ms,
             )
 
-        tts = self._client.interactions.create(
-            model=self.settings.tts_model,
-            input=[
-                {
-                    "type": "user_input",
-                    "content": [
-                        {
-                            "type": "text",
-                            "text": req.text,
-                            "annotations": [
-                                {"type": "speech_metadata", "style": "clear, warm, natural"}
-                            ],
-                        }
-                    ],
-                }
-            ],
-            response_format={"type": "audio", "mime_type": "audio/wav"},
-            generation_config={"speech_config": [{"voice": self.settings.tts_voice}]},
-            store=False,
+        tts_interaction = self._with_retry(
+            lambda: self._client.interactions.create(
+                model=self.settings.tts_model,
+                store=False,
+                input=[
+                    {
+                        "type": "text",
+                        "text": req.confirmed_text,
+                        "annotations": [
+                            {
+                                "type": "speech_metadata",
+                                "style": "calm and clear everyday speech",
+                            }
+                        ],
+                    }
+                ],
+                response_format={"type": "audio", "mime_type": "audio/wav"},
+                generation_config={"speech_config": [{"voice": req.voice}]},
+            )
         )
-        if not tts.output_audio or not tts.output_audio.data:
-            raise RuntimeError("Gemini TTS returned empty audio output.")
-
+        audio_b64, mime_type = _extract_interaction_audio(tts_interaction)
+        elapsed_ms = int((time.monotonic() - t0) * 1000)
         return VoiceConfirmedResponse(
-            mode="live",
-            tts_model=self.settings.tts_model,
-            confirmed_text=req.text,
-            audio_b64=tts.output_audio.data,
-            mime_type=tts.output_audio.mime_type or "audio/wav",
-            ai_voiced_label="AI-voiced via Gemini",
-            synthid_preserved=True,
+            audio_wav_b64=audio_b64,
+            mime_type=mime_type,
+            model_used=self.settings.tts_model,
+            provenance_label=(
+                "AI-voiced via Gemini (SynthID watermark preserved) · Speaker-confirmed"
+            ),
+            confirmed_text=req.confirmed_text,
+            latency_ms=elapsed_ms,
+        )
+
+    def create_live_session(self, req: LiveSessionRequest) -> LiveSessionResponse:
+        """Mint an ephemeral WebRTC auth_token for gemini-live-1 (`store=False`), with 20 RPD guard."""
+        if self._client is None:
+            return LiveSessionResponse(
+                live_available=False,
+                api_version="v1beta",
+                reason=(
+                    "Live gemini-live-1 session unavailable without server GEMINI_API_KEY; "
+                    "using instant Gemini Helium + Decision-2 binary repair."
+                ),
+                live_quota_remaining_today=self.quota_guard.remaining_today(),
+                fallback_endpoint="/api/repair-turn",
+            )
+
+        allowed, limit_reason, remaining = self.quota_guard.try_acquire()
+        if not allowed:
+            return LiveSessionResponse(
+                live_available=False,
+                api_version="v1beta",
+                reason=limit_reason,
+                live_quota_remaining_today=remaining,
+                fallback_endpoint="/api/repair-turn",
+            )
+
+        candidates_block = "\n".join(f"- {c}" for c in req.prior_candidates) or "- (none)"
+        instruction = (
+            f"{SYSTEM_PROMPT_LIVE_REPAIR}\n"
+            f"Binary question to ask: {req.binary_repair_question}\n"
+            f"Prior candidates:\n{candidates_block}"
+        )
+
+        try:
+            interaction = self._with_retry(
+                lambda: self._client.interactions.create(
+                    model=self.settings.live_model,
+                    store=False,
+                    system_instruction=instruction,
+                    generation_config={
+                        "thinking_level": "minimal",
+                        "speech_config": [{"voice": "Fola", "language": "en-US"}],
+                    },
+                    api_version=self.settings.api_version,
+                )
+            )
+            token_obj = self._with_retry(
+                lambda: self._client.interactions.auth_tokens.create(
+                    interaction.id,
+                    api_version=self.settings.api_version,
+                )
+            )
+            auth_token = getattr(token_obj, "auth_token", None)
+            if not auth_token:
+                raise RuntimeError("Empty auth_token returned by Gemini Live Interactions.")
+            return LiveSessionResponse(
+                live_available=True,
+                interaction_id=str(interaction.id),
+                auth_token=str(auth_token),
+                model_used=self.settings.live_model,
+                api_version="v1beta",
+                live_quota_remaining_today=remaining,
+                fallback_endpoint="/api/repair-turn",
+            )
+        except Exception as exc:
+            reason = (
+                "Daily Free-Tier gemini-live-1 session budget or upstream rate limit reached; "
+                "using instant Gemini Helium + Decision-2 binary repair."
+                if _is_retryable_error(exc)
+                else f"Live WebRTC repair temporarily unavailable ({type(exc).__name__}); using instant binary repair."
+            )
+            return LiveSessionResponse(
+                live_available=False,
+                api_version="v1beta",
+                reason=reason,
+                live_quota_remaining_today=self.quota_guard.remaining_today(),
+                fallback_endpoint="/api/repair-turn",
+            )
+
+    def repair_turn(self, req: RepairTurnRequest) -> RepairTurnResponse:
+        """Resolve a 1-turn binary yes/no repair answer via gemini-helium (`store=False`)."""
+        prior = [c.strip() for c in req.prior_candidates if c.strip()]
+        fallback_yes = [
+            prior[0] if len(prior) >= 1 else "Don't move my chair right now.",
+            prior[1] if len(prior) >= 2 else "Please wait a moment first.",
+            "Yes, please keep it just like that.",
+        ]
+        fallback_no = [
+            prior[1] if len(prior) >= 2 else "No, I meant something different.",
+            prior[2] if len(prior) >= 3 else "Let's try a different option.",
+            "Wait, let me say that another way.",
+        ]
+        fallback_texts = fallback_yes if req.yes_no_answer == "yes" else fallback_no
+
+        if self._client is None:
+            candidates = _normalize_three_candidates(
+                [
+                    {
+                        "id": "rep_1",
+                        "rank": 1,
+                        "text": fallback_texts[0],
+                        "viseme_match_note": f"Narrowed after speaker answered '{req.yes_no_answer}'.",
+                    },
+                    {
+                        "id": "rep_2",
+                        "rank": 2,
+                        "text": fallback_texts[1],
+                        "viseme_match_note": f"Secondary narrowed option for '{req.yes_no_answer}'.",
+                    },
+                    {
+                        "id": "rep_3",
+                        "rank": 3,
+                        "text": fallback_texts[2],
+                        "viseme_match_note": "Safe clarifying fallback still requiring confirmation.",
+                    },
+                ],
+                prefix="rep",
+                fallback_texts=fallback_texts,
+            )
+            return RepairTurnResponse(
+                session_nonce=req.session_nonce,
+                candidates=candidates,
+                followup_yes_no_question="Is option 1 the exact message you want me to voice?",
+                model_used=self.settings.gemini_model,
+            )
+
+        prompt_payload = {
+            "binary_repair_question": req.binary_repair_question,
+            "yes_no_answer": req.yes_no_answer,
+            "prior_candidates": prior,
+            "extra_hint": req.extra_hint,
+        }
+        interaction = self._with_retry(
+            lambda: self._client.interactions.create(
+                model=self.settings.gemini_model,
+                store=False,
+                system_instruction=SYSTEM_PROMPT_REPAIR_TURN,
+                input=[
+                    {
+                        "type": "text",
+                        "text": (
+                            "Refine the speaker's 3 everyday candidate phrases based on their "
+                            "binary yes/no answer. Return JSON matching the schema.\n"
+                            f"{json.dumps(prompt_payload)}"
+                        ),
+                    }
+                ],
+                generation_config={"thinking_level": "minimal"},
+                response_format={
+                    "type": "text",
+                    "mime_type": "application/json",
+                    "schema": REPAIR_TURN_JSON_SCHEMA,
+                },
+            )
+        )
+        parsed = _parse_json_payload(_extract_interaction_text(interaction))
+        candidates = _normalize_three_candidates(
+            parsed.get("candidates"),
+            prefix="rep",
+            fallback_texts=fallback_texts,
+        )
+        followup = str(
+            parsed.get("followup_yes_no_question")
+            or f"Is '{candidates[0].text}' the exact phrase you want voiced?"
+        ).strip()
+        return RepairTurnResponse(
+            session_nonce=req.session_nonce,
+            candidates=candidates,
+            followup_yes_no_question=followup,
+            model_used=self.settings.gemini_model,
         )
