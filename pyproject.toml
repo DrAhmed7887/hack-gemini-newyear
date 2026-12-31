@@ -1,0 +1,16 @@
+[project]
+name = "say-it-my-way"
+version = "0.1.0"
+description = "Audio + 30-FPS Lip-Movement everyday speech-clarity and speaker-controlled communication repair aid for adults (18+)."
+requires-python = ">=3.11"
+dependencies = [
+  "fastapi>=0.115.0",
+  "google-genai>=3.11.0",
+  "pydantic>=2.10.0",
+  "python-multipart>=0.0.18",
+  "uvicorn>=0.34.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["backend/tests"]
