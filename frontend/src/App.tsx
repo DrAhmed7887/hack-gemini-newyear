@@ -1,59 +1,90 @@
-import { useState } from "react";
-import { Click1Sandbox } from "./components/Click1Sandbox";
-import { Click2Live } from "./components/Click2Live";
-import { HonestyPanel } from "./components/HonestyPanel";
+import { lazy, Suspense, useEffect, useState } from "react";
+import { BenchmarkView } from "./components/BenchmarkView";
+import { Masthead } from "./components/Masthead";
+import { SandboxView } from "./components/SandboxView";
+import { FALLBACK_SCENARIOS } from "./data/fallbackScenarios";
+import { fetchScenarios } from "./services/api";
+import type { ScenarioItem, ThemeMode, WorkspaceTab } from "./types/api";
+
+const LiveCaptureView = lazy(() =>
+  import("./components/LiveCaptureView").then((m) => ({ default: m.LiveCaptureView }))
+);
 
 export default function App() {
-  const [pendingRepairQuestion, setPendingRepairQuestion] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>("sandbox");
+  const [theme, setTheme] = useState<ThemeMode>("daylight");
+  const [scenarios, setScenarios] = useState<ScenarioItem[]>(FALLBACK_SCENARIOS);
+  const [fromBackend, setFromBackend] = useState(false);
+  const [pendingLiveRepair, setPendingLiveRepair] = useState<{
+    sessionNonce: string;
+    question: string;
+    candidates: string[];
+  } | null>(null);
 
-  const handleRequestLiveRepair = (question: string) => {
-    setPendingRepairQuestion(question);
-    const el = document.getElementById("click2-live");
-    el?.scrollIntoView({ behavior: "smooth" });
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+  }, [theme]);
+
+  useEffect(() => {
+    let active = true;
+    fetchScenarios().then((res) => {
+      if (!active) return;
+      setScenarios(res.scenarios);
+      setFromBackend(res.fromBackend);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleRequestLiveRepair = (payload: {
+    sessionNonce: string;
+    question: string;
+    candidates: string[];
+  }) => {
+    setPendingLiveRepair(payload);
+    setActiveTab("live");
+    window.scrollTo?.({ top: 0, behavior: "smooth" });
   };
 
   return (
-    <div className="min-h-screen bg-[#F6F7F9] text-[#111827]">
-      <header className="border-b border-slate-200 bg-white/90 backdrop-blur sticky top-0 z-20">
-        <div className="mx-auto max-w-6xl px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="h-9 w-9 rounded-xl bg-teal-700 text-white font-display font-extrabold flex items-center justify-center text-sm">
-              SM
-            </div>
-            <div>
-              <span className="font-display font-extrabold text-lg tracking-tight text-slate-900">
-                Say It My Way
-              </span>
-              <span className="ml-2.5 rounded-full bg-teal-50 border border-teal-200 px-2.5 py-0.5 text-xs font-bold text-teal-800">
-                Audio + 30-FPS Lip
-              </span>
-            </div>
-          </div>
+    <div className="min-h-screen flex flex-col" style={{ backgroundColor: "var(--bg-canvas)" }}>
+      <Masthead
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
+        theme={theme}
+        onToggleTheme={setTheme}
+      />
 
-          <div className="text-xs font-semibold text-slate-600">
-            Accessibility · Adults 18+ · Zero Enrollment · Non-Clinical
-          </div>
-        </div>
-      </header>
+      <main id="workspace-main" className="app-container flex-1 w-full py-6 pb-16">
+        {activeTab === "sandbox" && (
+          <SandboxView
+            scenarios={scenarios}
+            fromBackend={fromBackend}
+            onRequestLiveRepair={handleRequestLiveRepair}
+          />
+        )}
 
-      <main className="mx-auto max-w-6xl px-4 py-7 space-y-8">
-        <div className="space-y-2 max-w-3xl">
-          <h1 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-slate-900 leading-[1.08]">
-            AI shouldn&apos;t put wrong words in your mouth.
-          </h1>
-          <p className="text-base text-slate-600">
-            When quiet or slurred speech makes audio-only AI guess wrong, Say It My Way fuses
-            voice + 30-FPS lip movement, asks for confirmation, and voices only your words.
-          </p>
-        </div>
+        {activeTab === "live" && (
+          <Suspense
+            fallback={
+              <div
+                className="rounded-xl p-6 type-body"
+                style={{
+                  backgroundColor: "var(--bg-surface)",
+                  border: "1px solid var(--border-hairline)",
+                  color: "var(--text-muted)",
+                }}
+              >
+                Loading live camera and 30-FPS MediaPipe module...
+              </div>
+            }
+          >
+            <LiveCaptureView pendingRepair={pendingLiveRepair} />
+          </Suspense>
+        )}
 
-        <Click1Sandbox onRequestLiveRepair={handleRequestLiveRepair} />
-
-        <div id="click2-live">
-          <Click2Live pendingRepairQuestion={pendingRepairQuestion} />
-        </div>
-
-        <HonestyPanel />
+        {activeTab === "benchmark" && <BenchmarkView />}
       </main>
     </div>
   );

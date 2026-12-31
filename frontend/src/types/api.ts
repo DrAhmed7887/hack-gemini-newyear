@@ -1,0 +1,211 @@
+export type WorkspaceTab = "sandbox" | "live" | "benchmark";
+export type ThemeMode = "daylight" | "ink";
+
+export interface HealthResponse {
+  status: string;
+  api_version: string;
+  gemini_key_configured: boolean;
+  models: {
+    multimodal_candidates: string;
+    decision_gate: string;
+    live_repair: string;
+    confirmed_tts: string;
+  };
+  store_policy: boolean;
+  live_quota_remaining_today: number;
+}
+
+export interface KinematicsFrame {
+  t_ms: number;
+  mouth_close: number;
+  mouth_pucker: number;
+  jaw_open: number;
+  lip_aperture: number;
+  lip_spread: number;
+  head_yaw_deg: number;
+  head_pitch_deg: number;
+}
+
+export interface KinematicsSummary {
+  fps: number;
+  frame_count: number;
+  bilabial_closure_count: number;
+  longest_bilabial_seal_ms: number;
+  mouth_close_peak: number;
+  mouth_pucker_peak: number;
+  jaw_open_peak: number;
+  head_shake_detected: boolean;
+  head_nod_detected: boolean;
+  frames?: KinematicsFrame[];
+}
+
+export interface CandidateItem {
+  id: string;
+  rank: number;
+  text: string;
+  viseme_match_note: string;
+}
+
+export interface DecisionNoulMetric {
+  noul: number;
+  confidence: number;
+}
+
+export interface DecisionRoutingAction {
+  choice: "confirm_3_cards" | "highlight_negation_guard" | "binary_yes_no_first" | string;
+  confidence: number;
+  probabilities: Record<string, number>;
+}
+
+export interface DecisionGate {
+  lip_audio_conflict: DecisionNoulMetric;
+  negation_flip_risk: DecisionNoulMetric;
+  routing_action: DecisionRoutingAction;
+  auto_voice_allowed: boolean;
+}
+
+export interface AnalysisPayload {
+  session_nonce: string;
+  source: string;
+  model_used: string;
+  decision_model_used: string;
+  candidates: CandidateItem[];
+  viseme_rationale: string;
+  binary_repair_question: string;
+  decision_gate: DecisionGate;
+  latency_ms?: number;
+}
+
+export interface AudioOnlyBaseline {
+  transcript: string;
+  failure_mode: string;
+}
+
+export interface ScenarioItem {
+  id: string;
+  title: string;
+  is_honesty_limit_case: boolean;
+  context_note: string;
+  intended_meaning: string;
+  audio_only_baseline: AudioOnlyBaseline;
+  duration_ms: number;
+  bilabial_Window_ms?: [number, number];
+  bilabial_window_ms?: [number, number];
+  kinematics: KinematicsSummary;
+  sample_audio_wav_b64: string;
+  precomputed_analysis: AnalysisPayload;
+}
+
+export interface ScenariosResponse {
+  scenarios: ScenarioItem[];
+}
+
+export interface AnalyzeRequest {
+  audio_wav_b64: string;
+  audio_mime_type: string;
+  mouth_strip_jpeg_b64: string | null;
+  kinematics: KinematicsSummary;
+  audio_only_hint: string | null;
+  scenario_id: string | null;
+}
+
+export type ConfirmationMethod =
+  | "tap"
+  | "keyboard"
+  | "head_nod"
+  | "binary_repair_confirm";
+
+export interface ConfirmRequest {
+  session_nonce: string;
+  candidate_id: string;
+  confirmed_text: string;
+  confirmation_method: ConfirmationMethod;
+}
+
+export interface ConfirmResponse {
+  confirmation_token: string;
+  confirmed_text: string;
+  issued_at: number;
+  expires_in_seconds: number;
+}
+
+export interface VoiceConfirmedRequest {
+  session_nonce: string;
+  confirmed_text: string;
+  confirmation_token: string;
+  voice?: string;
+}
+
+export interface VoiceConfirmedResponse {
+  audio_wav_b64: string;
+  mime_type: string;
+  model_used: string;
+  provenance_label: string;
+  confirmed_text: string;
+  latency_ms: number;
+}
+
+export interface LiveSessionRequest {
+  session_nonce: string;
+  binary_repair_question: string;
+  prior_candidates: string[];
+}
+
+export interface LiveSessionResponse {
+  live_available: boolean;
+  interaction_id?: string;
+  auth_token?: string;
+  model_used?: string;
+  api_version?: string;
+  reason?: string;
+  live_quota_remaining_today: number;
+  fallback_endpoint: string;
+}
+
+export interface RepairTurnRequest {
+  session_nonce: string;
+  binary_repair_question: string;
+  yes_no_answer: "yes" | "no";
+  prior_candidates: string[];
+  extra_hint: string | null;
+}
+
+export interface RepairTurnResponse {
+  session_nonce: string;
+  candidates: CandidateItem[];
+  followup_yes_no_question: string;
+  model_used: string;
+}
+
+export interface BenchmarkArm {
+  arm_id: string;
+  label: string;
+  speaker_macro_wer: number | null;
+  recall_at_3: number | null;
+  negation_preservation_rate: number | null;
+  unconfirmed_silent_overwrite_rate: number | null;
+  oof_ece: number | null;
+  oof_brier: number | null;
+  latency_p50_ms: number | null;
+  latency_p95_ms: number | null;
+}
+
+export interface BenchmarkSummary {
+  generated_at: string;
+  citation_torgo: string;
+  citation_cremad: string;
+  protocol: {
+    speaker_overlap_pct: number | null;
+    mic_deduplicated: boolean;
+    out_of_fold_calibration: boolean;
+    raw_patient_files_committed: number;
+    utterance_count: number | null;
+    speaker_count: number | null;
+  };
+  arms: BenchmarkArm[];
+  intra_viseme_honesty_note: string;
+}
+
+export function getBilabialWindow(scenario: ScenarioItem): [number, number] {
+  return scenario.bilabial_window_ms ?? scenario.bilabial_Window_ms ?? [420, 560];
+}
