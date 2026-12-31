@@ -1,0 +1,64 @@
+{
+  "generated_at": "Pending offline eval sync",
+  "citation_torgo": "Rudzicz, F., Namasivayam, A. K., & Wolff, T. (2012). The TORGO database of acoustic and articulatory speech from speakers with dysarthria. Language Resources and Evaluation, 46(4), 523-541.",
+  "citation_cremad": "Cao, H., Cooper, D. G., Keutmann, M. K., Gur, R. C., Nenkova, A., & Verma, R. (2014). CREMA-D: Crowd-sourced Emotional Multimodal Actors Dataset (ODbL v1.0).",
+  "protocol": {
+    "speaker_overlap_pct": 0.0,
+    "mic_deduplicated": true,
+    "out_of_fold_calibration": true,
+    "raw_patient_files_committed": 0,
+    "utterance_count": null,
+    "speaker_count": null
+  },
+  "arms": [
+    {
+      "arm_id": "arm1_asr_top1",
+      "label": "Arm 1: Audio-only ASR top-1 baseline",
+      "speaker_macro_wer": null,
+      "recall_at_3": null,
+      "negation_preservation_rate": null,
+      "unconfirmed_silent_overwrite_rate": null,
+      "oof_ece": null,
+      "oof_brier": null,
+      "latency_p50_ms": null,
+      "latency_p95_ms": null
+    },
+    {
+      "arm_id": "arm2_asr_text_repair",
+      "label": "Arm 2: ASR text to Gemini text repair",
+      "speaker_macro_wer": null,
+      "recall_at_3": null,
+      "negation_preservation_rate": null,
+      "unconfirmed_silent_overwrite_rate": null,
+      "oof_ece": null,
+      "oof_brier": null,
+      "latency_p50_ms": null,
+      "latency_p95_ms": null
+    },
+    {
+      "arm_id": "arm3_raw_audio_helium",
+      "label": "Arm 3: Raw audio to gemini-helium",
+      "speaker_macro_wer": null,
+      "recall_at_3": null,
+      "negation_preservation_rate": null,
+      "unconfirmed_silent_overwrite_rate": null,
+      "oof_ece": null,
+      "oof_brier": null,
+      "latency_p50_ms": null,
+      "latency_p95_ms": null
+    },
+    {
+      "arm_id": "arm4_multimodal_lip_gate",
+      "label": "Arm 4: Raw audio + 30-FPS lip kinematics + gemini-decision-2",
+      "speaker_macro_wer": null,
+      "recall_at_3": null,
+      "negation_preservation_rate": null,
+      "unconfirmed_silent_overwrite_rate": null,
+      "oof_ece": null,
+      "oof_brier": null,
+      "latency_p50_ms": null,
+      "latency_p95_ms": null
+    }
+  ],
+  "intra_viseme_honesty_note": "Bilabial homophenes (/p, b, m/, e.g. 'pat' vs 'bat' vs 'mat') share an identical lip seal at 30 FPS and require residual acoustic voicing or speaker confirmation."
+}
