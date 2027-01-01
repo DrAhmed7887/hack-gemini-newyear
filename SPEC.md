@@ -11,7 +11,7 @@
 
 ## 1. Draft Official Submission Copy
 
-- **One-line pitch (`<= 160 chars`, 148 chars):**
+- **One-line pitch (`<= 160 chars`, 149 chars):**
   > `When weak or slurred speech makes AI guess wrong, Say It My Way fuses voice + 30-FPS lip movement, asks for confirmation, and voices only your words.`
 - **Target framing (compliant with `"no clinical medical or mental-health advice"`):**
   - Helps **adults (18+) with quiet, slurred, or atypical motor speech** communicate everyday needs clearly at **home, work, or with a helper/caregiver** — without pre-recording 500 enrollment phrases and without voice AI silently putting wrong words in their mouth.
