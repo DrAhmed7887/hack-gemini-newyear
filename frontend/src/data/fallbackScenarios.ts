@@ -25,7 +25,6 @@ function generateKinematicsFrames(opts: {
       ? Math.max(0, 1 - Math.pow((tMs - mid) / halfSpan, 2))
       : 0;
 
-    // Secondary soft speech modulation
     const syllable = Math.max(0, Math.sin((tMs / 240 + opts.seed) * Math.PI));
     const mouthClose = Math.min(
       0.98,
@@ -49,7 +48,6 @@ function generateKinematicsFrames(opts: {
 
     let headYawDeg = 0;
     if (opts.headShake) {
-      // Clear >= 2 reversals > 12 deg within 900 ms around t=250..1150 ms
       if (tMs >= 200 && tMs <= 1200) {
         headYawDeg = Math.sin(((tMs - 200) / 300) * Math.PI) * 16;
       } else {
@@ -122,16 +120,17 @@ export const FALLBACK_SCENARIOS: ScenarioItem[] = [
     sample_audio_wav_b64: synthesizeDeterministicSpeechWavBase64(2400, 1),
     precomputed_analysis: {
       session_nonce: "demo_chair_heel_negation",
-      source: "cached_verified_trace",
-      model_used: "gemini-helium",
-      decision_model_used: "gemini-decision-2",
+      source: "scripted_illustrative_trace",
+      model_used: "scripted-fixture",
+      decision_model_used: "scripted-fixture",
+      candidate_set_token: "offline_fixture_token",
       candidates: [
         {
           id: "cand_1",
           rank: 1,
           text: "Don't move my chair, my heel hurts.",
           viseme_match_note:
-            "Head-shake refusal paired with 140 ms bilabial closure on 'move' and 'my', plus spread vowel on 'heel'.",
+            "Lateral head-shake oscillation and pre-bilabial nasal negation onset distinguish this refusal from 'Move my chair', which shares the same /m/ seals.",
         },
         {
           id: "cand_2",
@@ -145,11 +144,11 @@ export const FALLBACK_SCENARIOS: ScenarioItem[] = [
           rank: 3,
           text: "Move my chair closer, please.",
           viseme_match_note:
-            "Acoustic match without negation. Shown for speaker choice and blocked from auto-voicing.",
+            "Acoustic match without negation. Shown for speaker choice while voicing stays locked.",
         },
       ],
       viseme_rationale:
-        "30-FPS landmarks captured a 140 ms bilabial seal and lateral head-shake oscillation that contradict an affirmative 'Move my chair' command.",
+        "Both 'Move my chair' and 'Don't move my chair' share the 140 ms bilabial /m/ seals on 'move' and 'my'; it is the lateral head-shake oscillation (headYaw) plus pre-bilabial nasal negation onset that contradicts the affirmative guess.",
       binary_repair_question: "Are you asking us NOT to move your chair right now?",
       decision_gate: {
         lip_audio_conflict: { noul: 0.91, confidence: 0.91 },
@@ -205,9 +204,10 @@ export const FALLBACK_SCENARIOS: ScenarioItem[] = [
     sample_audio_wav_b64: synthesizeDeterministicSpeechWavBase64(2200, 2),
     precomputed_analysis: {
       session_nonce: "demo_water_not_coffee",
-      source: "cached_verified_trace",
-      model_used: "gemini-helium",
-      decision_model_used: "gemini-decision-2",
+      source: "scripted_illustrative_trace",
+      model_used: "scripted-fixture",
+      decision_model_used: "scripted-fixture",
+      candidate_set_token: "offline_fixture_token",
       candidates: [
         {
           id: "cand_1",
@@ -288,9 +288,10 @@ export const FALLBACK_SCENARIOS: ScenarioItem[] = [
     sample_audio_wav_b64: synthesizeDeterministicSpeechWavBase64(2100, 3),
     precomputed_analysis: {
       session_nonce: "demo_head_shake_refusal",
-      source: "cached_verified_trace",
-      model_used: "gemini-helium",
-      decision_model_used: "gemini-decision-2",
+      source: "scripted_illustrative_trace",
+      model_used: "scripted-fixture",
+      decision_model_used: "scripted-fixture",
+      candidate_set_token: "offline_fixture_token",
       candidates: [
         {
           id: "cand_1",
@@ -371,9 +372,10 @@ export const FALLBACK_SCENARIOS: ScenarioItem[] = [
     sample_audio_wav_b64: synthesizeDeterministicSpeechWavBase64(2300, 4),
     precomputed_analysis: {
       session_nonce: "demo_quiet_room_request",
-      source: "cached_verified_trace",
-      model_used: "gemini-helium",
-      decision_model_used: "gemini-decision-2",
+      source: "scripted_illustrative_trace",
+      model_used: "scripted-fixture",
+      decision_model_used: "scripted-fixture",
+      candidate_set_token: "offline_fixture_token",
       candidates: [
         {
           id: "cand_1",
@@ -455,9 +457,10 @@ export const FALLBACK_SCENARIOS: ScenarioItem[] = [
     sample_audio_wav_b64: synthesizeDeterministicSpeechWavBase64(2100, 5),
     precomputed_analysis: {
       session_nonce: "demo_bilabial_homophene_limit",
-      source: "cached_verified_trace",
-      model_used: "gemini-helium",
-      decision_model_used: "gemini-decision-2",
+      source: "scripted_illustrative_trace",
+      model_used: "scripted-fixture",
+      decision_model_used: "scripted-fixture",
+      candidate_set_token: "offline_fixture_token",
       candidates: [
         {
           id: "cand_1",
@@ -482,7 +485,7 @@ export const FALLBACK_SCENARIOS: ScenarioItem[] = [
         },
       ],
       viseme_rationale:
-        "Known articulatory limit (Bear & Harvey 2017): /p/, /b/, and /m/ share the same bilabial closure viseme at 30 FPS. Our Rank-1 guess ('bat') was wrong, so gemini-decision-2 routed to binary confirmation instead of auto-voicing.",
+        "Known articulatory limit (Bear & Harvey 2017): /p/, /b/, and /m/ share the same bilabial closure viseme at 30 FPS. Our Rank-1 guess ('bat') was wrong, so the confirmation policy opens a 1-turn yes or no question while keeping voicing locked.",
       binary_repair_question: "Did you mean the floor mat rather than a bat?",
       decision_gate: {
         lip_audio_conflict: { noul: 0.72, confidence: 0.72 },

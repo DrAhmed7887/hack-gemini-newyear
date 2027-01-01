@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { AlertTriangle, Sparkles } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { AlertTriangle, ShieldAlert, Sparkles } from "lucide-react";
 import {
   analyzeUtterance,
   confirmCandidate,
@@ -14,6 +14,7 @@ import {
   type ScenarioItem,
   type VoiceConfirmedResponse,
 } from "../types/api";
+import { createTimelineBus } from "../utils/timelineBus";
 import { ConfirmationDeck } from "./ConfirmationDeck";
 import { DecisionGateMeters } from "./DecisionGateMeters";
 import { LipKinematicsCanvas } from "./LipKinematicsCanvas";
@@ -27,6 +28,7 @@ interface SandboxViewProps {
     sessionNonce: string;
     question: string;
     candidates: string[];
+    candidateSetToken: string;
   }) => void;
 }
 
@@ -48,12 +50,12 @@ export function SandboxView({
   const [isRepairLoading, setIsRepairLoading] = useState(false);
   const [repairNote, setRepairNote] = useState<string | null>(null);
   const [voiceError, setVoiceError] = useState<string | null>(null);
-  const [playheadMs, setPlayheadMs] = useState(0);
-  const [isPlaying, setIsPlaying] = useState(true);
   const [reducedMotion, setReducedMotion] = useState(false);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const originalAudioRef = useRef<HTMLAudioElement | null>(null);
+  const scenarioRadioRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const timelineBus = useMemo(() => createTimelineBus(490), []);
 
   const scenario =
     scenarios.find((s) => s.id === selectedId) ?? scenarios[0] ?? null;
@@ -71,6 +73,27 @@ export function SandboxView({
     return () => mq.removeEventListener?.("change", handler);
   }, []);
 
+  // Refresh candidate_set_token when backend scenarios arrive without resetting user interaction
+  useEffect(() => {
+    const current = scenarios.find((s) => s.id === scenarioId);
+    if (!current || !fromBackend) return;
+    setActiveAnalysis((prev) => {
+      if (!prev || prev.session_nonce !== current.precomputed_analysis.session_nonce) {
+        return prev;
+      }
+      if (
+        current.precomputed_analysis.candidate_set_token &&
+        prev.candidate_set_token !== current.precomputed_analysis.candidate_set_token
+      ) {
+        return {
+          ...prev,
+          candidate_set_token: current.precomputed_analysis.candidate_set_token,
+        };
+      }
+      return prev;
+    });
+  }, [fromBackend, scenarioId, scenarios]);
+
   // Reset stage state only when switching to a different scenario ID
   useEffect(() => {
     const current = scenarios.find((s) => s.id === scenarioId) ?? scenarios[0] ?? null;
@@ -83,29 +106,33 @@ export function SandboxView({
     setRepairNote(null);
     setVoiceError(null);
     const win = getBilabialWindow(current);
-    setPlayheadMs(Math.round((win[0] + win[1]) / 2));
+    timelineBus.setTimeMs(Math.round((win[0] + win[1]) / 2));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scenarioId]);
 
-  // Smooth 30-FPS requestAnimationFrame timeline loop (honors reduced motion)
-  useEffect(() => {
-    if (!scenario || !isPlaying || reducedMotion) return;
-    let rafId = 0;
-    let lastTs = performance.now();
-    const duration = Math.max(800, scenario.duration_ms);
-
-    const step = (now: number) => {
-      const dt = now - lastTs;
-      lastTs = now;
-      setPlayheadMs((prev) => (prev + dt) % duration);
-      rafId = requestAnimationFrame(step);
-    };
-    rafId = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(rafId);
-  }, [scenario, isPlaying, reducedMotion]);
-
   const handleSelectScenario = (id: string) => {
     setSelectedId(id);
+  };
+
+  const handleScenarioRadioKeyDown = (
+    event: KeyboardEvent<HTMLButtonElement>,
+    idx: number
+  ) => {
+    let nextIdx: number | null = null;
+    if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+      nextIdx = (idx + 1) % scenarios.length;
+    } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+      nextIdx = (idx - 1 + scenarios.length) % scenarios.length;
+    } else if (event.key === "Home") {
+      nextIdx = 0;
+    } else if (event.key === "End") {
+      nextIdx = scenarios.length - 1;
+    }
+    if (nextIdx !== null) {
+      event.preventDefault();
+      handleSelectScenario(scenarios[nextIdx].id);
+      scenarioRadioRefs.current[nextIdx]?.focus();
+    }
   };
 
   const handleRunLiveGeminiCheck = async () => {
@@ -127,29 +154,42 @@ export function SandboxView({
       setConfirmedText(null);
       setVoiceRes(null);
       setRepairNote(null);
-      setLiveCheckStatus(
-        `Live check completed via ${liveResult.model_used} + ${liveResult.decision_model_used}` +
-          (typeof liveResult.latency_ms === "number" ? ` (${liveResult.latency_ms} ms)` : "")
-      );
+
+      const latencySuffix =
+        typeof liveResult.latency_ms === "number" ? ` (${liveResult.latency_ms} ms)` : "";
+      if (liveResult.source === "live_gemini_api") {
+        setLiveCheckStatus(
+          `Live Gemini API check completed via ${liveResult.model_used} + ${liveResult.decision_model_used}${latencySuffix}`
+        );
+      } else if (liveResult.source === "deterministic_fallback") {
+        setLiveCheckStatus(
+          `Offline deterministic fallback returned (no server Gemini API key configured)${latencySuffix}`
+        );
+      } else {
+        setLiveCheckStatus(`Scripted illustrative trace loaded${latencySuffix}`);
+      }
     } catch (err) {
       setLiveCheckStatus(
         err instanceof Error
-          ? `Live API unavailable: ${err.message}. Showing verified cached trace.`
-          : "Live API unavailable. Showing verified cached trace."
+          ? `Live API unavailable: ${err.message}. Showing scripted illustrative trace.`
+          : "Live API unavailable. Showing scripted illustrative trace."
       );
     } finally {
       setIsLiveChecking(false);
     }
   };
 
-  const playBase64Wav = useCallback((wavB64: string, mime: string, element: HTMLAudioElement | null) => {
-    if (!wavB64 || !element) return;
-    element.src = `data:${mime};base64,${wavB64}`;
-    element.currentTime = 0;
-    element.play().catch(() => {
-      // Muted/autoplay policies in headless browsers are safe to ignore
-    });
-  }, []);
+  const playBase64Wav = useCallback(
+    (wavB64: string, mime: string, element: HTMLAudioElement | null) => {
+      if (!wavB64 || !element) return;
+      element.src = `data:${mime};base64,${wavB64}`;
+      element.currentTime = 0;
+      element.play().catch(() => {
+        // Muted/autoplay policies in headless browsers are safe to ignore
+      });
+    },
+    []
+  );
 
   const handleConfirm = useCallback(
     async (candidate: CandidateItem, method: ConfirmationMethod) => {
@@ -166,6 +206,7 @@ export function SandboxView({
           candidate_id: candidate.id,
           confirmed_text: candidate.text,
           confirmation_method: method,
+          candidate_set_token: activeAnalysis.candidate_set_token ?? "",
         });
 
         const voiced = await voiceConfirmed({
@@ -211,6 +252,7 @@ export function SandboxView({
           prev
             ? {
                 ...prev,
+                candidate_set_token: refined.candidate_set_token ?? prev.candidate_set_token,
                 candidates: refined.candidates,
                 binary_repair_question: refined.followup_yes_no_question,
               }
@@ -220,7 +262,6 @@ export function SandboxView({
           `Updated 3 candidates after "${answer}" response via ${refined.model_used}. Select a card to confirm.`
         );
       } catch {
-        // Offline client fallback: reorder candidates deterministically while keeping voicing locked
         setActiveAnalysis((prev) => {
           if (!prev) return prev;
           const nextCandidates =
@@ -251,13 +292,14 @@ export function SandboxView({
   }
 
   const bilabialWindow = getBilabialWindow(scenario);
+  const routingChoice = activeAnalysis.decision_gate.routing_action.choice;
 
   return (
     <div id="panel-sandbox" role="tabpanel" aria-labelledby="tab-sandbox" className="space-y-8">
       <audio ref={audioRef} className="hidden" />
       <audio ref={originalAudioRef} className="hidden" />
 
-      {/* Opening Headline (Razor-sharp, full-width, zero eyebrows/pills/disclaimers) */}
+      {/* Opening Headline */}
       <div className="space-y-3 pt-2">
         <h1 className="hero-headline">AI should never put wrong words in your mouth.</h1>
         <p className="type-body prose-measure m-0" style={{ color: "var(--text-muted)" }}>
@@ -266,30 +308,38 @@ export function SandboxView({
         </p>
       </div>
 
-      {/* Connected Segmented Scenario Radio Bar */}
+      {/* Connected Segmented Scenario Radio Bar with Roving Tabindex */}
       <div className="space-y-2">
         <div
           className="segmented-track flex flex-wrap max-w-full"
           role="radiogroup"
           aria-label="Choose a replay scenario"
         >
-          {scenarios.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              role="radio"
-              aria-checked={item.id === scenario.id}
-              data-honesty={item.is_honesty_limit_case ? "true" : "false"}
-              onClick={() => handleSelectScenario(item.id)}
-              className="segmented-option"
-            >
-              {item.title}
-            </button>
-          ))}
+          {scenarios.map((item, idx) => {
+            const isSelected = item.id === scenario.id;
+            return (
+              <button
+                key={item.id}
+                ref={(el) => {
+                  scenarioRadioRefs.current[idx] = el;
+                }}
+                type="button"
+                role="radio"
+                tabIndex={isSelected ? 0 : -1}
+                aria-checked={isSelected}
+                data-honesty={item.is_honesty_limit_case ? "true" : "false"}
+                onClick={() => handleSelectScenario(item.id)}
+                onKeyDown={(e) => handleScenarioRadioKeyDown(e, idx)}
+                className="segmented-option"
+              >
+                {item.title}
+              </button>
+            );
+          })}
         </div>
         <p className="type-sm m-0" style={{ color: "var(--text-muted)" }}>
           {scenario.context_note}
-          {!fromBackend ? " (Running with built-in offline fixtures)" : ""}
+          {!fromBackend ? " (Scripted illustrative fixture)" : ""}
         </p>
       </div>
 
@@ -311,9 +361,9 @@ export function SandboxView({
           </p>
           <p className="type-sm prose-measure m-0" style={{ color: "var(--text-primary)" }}>
             External 30-FPS lip landmarks see the exact same lip closure for &ldquo;pat&rdquo;,
-            &ldquo;bat&rdquo;, and &ldquo;mat&rdquo;. Our Rank-1 guess was wrong, so
-            gemini-decision-2 blocked auto-voicing and kept the speaker&apos;s intended phrase in
-            the confirmation deck.
+            &ldquo;bat&rdquo;, and &ldquo;mat&rdquo;. Our Rank-1 guess was wrong, so the
+            confirmation policy opened the 1-turn yes or no repair prompt and kept the
+            speaker&apos;s intended phrase in the deck.
           </p>
         </div>
       )}
@@ -343,7 +393,7 @@ export function SandboxView({
               wavB64={scenario.sample_audio_wav_b64}
               durationMs={scenario.duration_ms}
               highlightWindowMs={bilabialWindow}
-              playheadMs={playheadMs}
+              timelineBus={timelineBus}
             />
 
             {/* Intercepted Red Overwrite Box */}
@@ -453,9 +503,7 @@ export function SandboxView({
               kinematics={scenario.kinematics}
               durationMs={scenario.duration_ms}
               bilabialWindowMs={bilabialWindow}
-              playheadMs={playheadMs}
-              isPlaying={isPlaying}
-              onTogglePlay={() => setIsPlaying((p) => !p)}
+              timelineBus={timelineBus}
               reducedMotion={reducedMotion}
             />
 
@@ -467,15 +515,48 @@ export function SandboxView({
           <DecisionGateMeters
             gate={activeAnalysis.decision_gate}
             decisionModel={activeAnalysis.decision_model_used}
-            sourceLabel={
-              activeAnalysis.source === "live_gemini_api"
-                ? `Live Gemini API (${activeAnalysis.model_used})`
-                : `Cached verified trace (${activeAnalysis.model_used})`
-            }
+            source={activeAnalysis.source}
+            modelUsed={activeAnalysis.model_used}
             latencyMs={activeAnalysis.latency_ms}
           />
         </section>
       </div>
+
+      {/* Actionable Routing Banner when highlight_negation_guard triggers */}
+      {routingChoice === "highlight_negation_guard" && (
+        <div
+          role="region"
+          aria-label="Negation polarity guard"
+          className="rounded-xl p-4 flex items-start gap-3"
+          style={{
+            backgroundColor: "var(--state-overwrite-bg)",
+            borderLeft: "4px solid var(--state-overwrite-border)",
+            borderTop: "1px solid var(--state-overwrite-border)",
+            borderRight: "1px solid var(--state-overwrite-border)",
+            borderBottom: "1px solid var(--state-overwrite-border)",
+          }}
+        >
+          <ShieldAlert
+            size={20}
+            className="shrink-0 mt-0.5"
+            style={{ color: "var(--state-overwrite-text)" }}
+            aria-hidden="true"
+          />
+          <div className="space-y-0.5">
+            <p
+              className="type-body font-semibold m-0"
+              style={{ color: "var(--state-overwrite-text)" }}
+            >
+              Negation polarity guard active
+            </p>
+            <p className="type-sm m-0" style={{ color: "var(--text-primary)" }}>
+              Opposite yes/no meanings were detected between audio and head movement. Check whether
+              your intended phrase includes &ldquo;no&rdquo;, &ldquo;not&rdquo;, or
+              &ldquo;don&apos;t&rdquo; before confirming.
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Motor-Accessible Confirmation Deck */}
       <ConfirmationDeck
@@ -488,11 +569,13 @@ export function SandboxView({
         isRepairLoading={isRepairLoading}
         repairStatusNote={repairNote}
         showSandboxGestureControls={true}
+        autoOpenBinaryRepair={routingChoice === "binary_yes_no_first"}
         onStartLiveVoiceRepair={() =>
           onRequestLiveRepair({
             sessionNonce: activeAnalysis.session_nonce,
             question: activeAnalysis.binary_repair_question,
             candidates: activeAnalysis.candidates.map((c) => c.text),
+            candidateSetToken: activeAnalysis.candidate_set_token ?? "",
           })
         }
       />

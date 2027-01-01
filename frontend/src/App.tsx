@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { BenchmarkView } from "./components/BenchmarkView";
+import type { PendingLiveRepairContext } from "./components/LiveCaptureView";
 import { Masthead } from "./components/Masthead";
 import { SandboxView } from "./components/SandboxView";
 import { FALLBACK_SCENARIOS } from "./data/fallbackScenarios";
@@ -15,11 +16,9 @@ export default function App() {
   const [theme, setTheme] = useState<ThemeMode>("daylight");
   const [scenarios, setScenarios] = useState<ScenarioItem[]>(FALLBACK_SCENARIOS);
   const [fromBackend, setFromBackend] = useState(false);
-  const [pendingLiveRepair, setPendingLiveRepair] = useState<{
-    sessionNonce: string;
-    question: string;
-    candidates: string[];
-  } | null>(null);
+  const [pendingLiveRepair, setPendingLiveRepair] = useState<PendingLiveRepairContext | null>(
+    null
+  );
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
@@ -37,11 +36,7 @@ export default function App() {
     };
   }, []);
 
-  const handleRequestLiveRepair = (payload: {
-    sessionNonce: string;
-    question: string;
-    candidates: string[];
-  }) => {
+  const handleRequestLiveRepair = (payload: PendingLiveRepairContext) => {
     setPendingLiveRepair(payload);
     setActiveTab("live");
     window.scrollTo?.({ top: 0, behavior: "smooth" });

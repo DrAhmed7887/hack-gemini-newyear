@@ -1,6 +1,13 @@
 export type WorkspaceTab = "sandbox" | "live" | "benchmark";
 export type ThemeMode = "daylight" | "ink";
 
+export type AnalysisSource =
+  | "scripted_illustrative_trace"
+  | "live_gemini_api"
+  | "deterministic_fallback";
+
+export type VoiceSource = "live_gemini_tts" | "deterministic_fallback";
+
 export interface HealthResponse {
   status: string;
   api_version: string;
@@ -66,9 +73,10 @@ export interface DecisionGate {
 
 export interface AnalysisPayload {
   session_nonce: string;
-  source: string;
+  source: AnalysisSource;
   model_used: string;
   decision_model_used: string;
+  candidate_set_token?: string;
   candidates: CandidateItem[];
   viseme_rationale: string;
   binary_repair_question: string;
@@ -120,6 +128,7 @@ export interface ConfirmRequest {
   candidate_id: string;
   confirmed_text: string;
   confirmation_method: ConfirmationMethod;
+  candidate_set_token: string;
 }
 
 export interface ConfirmResponse {
@@ -137,6 +146,7 @@ export interface VoiceConfirmedRequest {
 }
 
 export interface VoiceConfirmedResponse {
+  source?: VoiceSource;
   audio_wav_b64: string;
   mime_type: string;
   model_used: string;
@@ -149,6 +159,7 @@ export interface LiveSessionRequest {
   session_nonce: string;
   binary_repair_question: string;
   prior_candidates: string[];
+  candidate_set_token: string;
 }
 
 export interface LiveSessionResponse {
@@ -172,6 +183,7 @@ export interface RepairTurnRequest {
 
 export interface RepairTurnResponse {
   session_nonce: string;
+  candidate_set_token?: string;
   candidates: CandidateItem[];
   followup_yes_no_question: string;
   model_used: string;
@@ -184,6 +196,7 @@ export interface BenchmarkArm {
   recall_at_3: number | null;
   negation_preservation_rate: number | null;
   unconfirmed_silent_overwrite_rate: number | null;
+  auto_accept_coverage?: number | null;
   oof_ece: number | null;
   oof_brier: number | null;
   latency_p50_ms: number | null;
@@ -208,4 +221,17 @@ export interface BenchmarkSummary {
 
 export function getBilabialWindow(scenario: ScenarioItem): [number, number] {
   return scenario.bilabial_window_ms ?? scenario.bilabial_Window_ms ?? [420, 560];
+}
+
+export function formatAnalysisSourceLabel(
+  source: AnalysisSource | string,
+  modelUsed: string
+): string {
+  if (source === "live_gemini_api") {
+    return `Live Gemini API (${modelUsed})`;
+  }
+  if (source === "deterministic_fallback") {
+    return "Offline deterministic fallback (no server key)";
+  }
+  return "Scripted illustrative trace";
 }

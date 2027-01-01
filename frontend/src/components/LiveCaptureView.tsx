@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FaceLandmarker, FilesetResolver } from "@mediapipe/tasks-vision";
-import { Camera, CameraOff, Mic, Radio, Square } from "lucide-react";
+import { Camera, CameraOff, Mic, Radio, ShieldAlert, Square } from "lucide-react";
 import {
   analyzeUtterance,
   confirmCandidate,
@@ -9,6 +9,7 @@ import {
   voiceConfirmed,
 } from "../services/api";
 import {
+  createAudioOnlyStream,
   startEphemeralLiveRepair,
   stopAndRemoveAllTracks,
   type LiveRepairHandle,
@@ -36,10 +37,11 @@ import { ConfirmationDeck } from "./ConfirmationDeck";
 import { DecisionGateMeters } from "./DecisionGateMeters";
 import { VoicingBar } from "./VoicingBar";
 
-interface PendingLiveRepairContext {
+export interface PendingLiveRepairContext {
   sessionNonce: string;
   question: string;
   candidates: string[];
+  candidateSetToken: string;
 }
 
 interface LiveCaptureViewProps {
@@ -49,6 +51,10 @@ interface LiveCaptureViewProps {
 const OUTER_LIP_INDICES = [
   61, 185, 40, 39, 37, 0, 267, 269, 270, 409, 291, 375, 321, 405, 314, 17, 84, 181, 91, 146,
 ];
+
+const MEDIAPIPE_WASM_LOCAL = "/mediapipe-wasm";
+const MEDIAPIPE_WASM_CDN_PINNED =
+  "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35/wasm";
 
 interface MouthCropFrame {
   canvas: HTMLCanvasElement;
@@ -82,7 +88,9 @@ export function LiveCaptureView({ pendingRepair }: LiveCaptureViewProps) {
   const [liveSessionMsg, setLiveSessionMsg] = useState<string | null>(null);
   const [liveSessionActive, setLiveSessionActive] = useState(false);
   const [gestureEvent, setGestureEvent] = useState<"nod" | "shake" | null>(null);
+  const [cancelDwellTick, setCancelDwellTick] = useState(0);
 
+  const isMountedRef = useRef(true);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -125,14 +133,16 @@ export function LiveCaptureView({ pendingRepair }: LiveCaptureViewProps) {
       rafRef.current = null;
     }
     isRecordingRef.current = false;
-    setIsRecording(false);
     stopAudioRecorder();
 
     if (liveHandleRef.current) {
-      await liveHandleRef.current.stop();
+      const handle = liveHandleRef.current;
       liveHandleRef.current = null;
-      setLiveSessionActive(false);
-      setLiveSessionMsg("Live voice repair session completed and media tracks removed.");
+      await handle.stop();
+      if (isMountedRef.current) {
+        setLiveSessionActive(false);
+        setLiveSessionMsg("Live voice repair session completed and media tracks removed.");
+      }
     }
 
     stopAndRemoveAllTracks(streamRef.current);
@@ -146,12 +156,17 @@ export function LiveCaptureView({ pendingRepair }: LiveCaptureViewProps) {
       ctx?.clearRect(0, 0, overlayCanvasRef.current.width, overlayCanvasRef.current.height);
     }
 
-    setCameraActive(false);
-    setMpStatus("Camera and microphone stopped. All audio and video tracks removed.");
+    if (isMountedRef.current) {
+      setIsRecording(false);
+      setCameraActive(false);
+      setMpStatus("Camera and microphone stopped. All audio and video tracks removed.");
+    }
   }, [stopAudioRecorder]);
 
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
       void handleStopEverything();
     };
   }, [handleStopEverything]);
@@ -159,9 +174,14 @@ export function LiveCaptureView({ pendingRepair }: LiveCaptureViewProps) {
   const initMediaPipe = async () => {
     if (landmarkerRef.current) return landmarkerRef.current;
     setMpStatus("Loading MediaPipe FaceLandmarker WASM (30 to 60 FPS local)...");
-    const vision = await FilesetResolver.forVisionTasks(
-      "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21/wasm"
-    );
+
+    let vision;
+    try {
+      vision = await FilesetResolver.forVisionTasks(MEDIAPIPE_WASM_LOCAL);
+    } catch {
+      vision = await FilesetResolver.forVisionTasks(MEDIAPIPE_WASM_CDN_PINNED);
+    }
+
     const landmarker = await FaceLandmarker.createFromOptions(vision, {
       baseOptions: {
         modelAssetPath:
@@ -241,17 +261,35 @@ export function LiveCaptureView({ pendingRepair }: LiveCaptureViewProps) {
         video: { width: 640, height: 360, frameRate: { ideal: 30 } },
         audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 },
       });
+
+      // P1-4: If user navigated away while permission prompt was open, stop tracks immediately!
+      if (!isMountedRef.current) {
+        stopAndRemoveAllTracks(stream);
+        return;
+      }
+
       streamRef.current = stream;
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
         await videoRef.current.play();
       }
+      if (!isMountedRef.current) {
+        stopAndRemoveAllTracks(stream);
+        streamRef.current = null;
+        return;
+      }
+
       setCameraActive(true);
 
       const landmarker = await initMediaPipe();
+      if (!isMountedRef.current || !streamRef.current) {
+        return;
+      }
+
       setMpStatus("30-FPS MediaPipe lip mesh active locally. Ready for push-to-speak.");
 
       const renderLoop = () => {
+        if (!isMountedRef.current) return;
         const video = videoRef.current;
         const canvas = overlayCanvasRef.current;
         if (!video || !canvas || !streamRef.current) return;
@@ -282,7 +320,6 @@ export function LiveCaptureView({ pendingRepair }: LiveCaptureViewProps) {
               ctx.fill();
               ctx.stroke();
 
-              // Inner lip landmarks 13 & 14 highlight
               const upper = lm[13];
               const lower = lm[14];
               if (upper && lower) {
@@ -337,16 +374,18 @@ export function LiveCaptureView({ pendingRepair }: LiveCaptureViewProps) {
           }
 
           const gesture = detectHeadGestures(poseWindowRef.current);
-          if (
-            !isRecordingRef.current &&
-            nowMs - lastGestureTriggerRef.current > 1500
-          ) {
-            if (gesture.headShakeDetected) {
-              lastGestureTriggerRef.current = nowMs;
-              setGestureEvent("shake");
-            } else if (gesture.headNodDetected) {
-              lastGestureTriggerRef.current = nowMs;
-              setGestureEvent("nod");
+          if (!isRecordingRef.current) {
+            if (Math.abs(pose.yawDeg) > 8) {
+              setCancelDwellTick((c) => c + 1);
+            }
+            if (nowMs - lastGestureTriggerRef.current > 1500) {
+              if (gesture.headShakeDetected) {
+                lastGestureTriggerRef.current = nowMs;
+                setGestureEvent("shake");
+              } else if (gesture.headNodDetected) {
+                lastGestureTriggerRef.current = nowMs;
+                setGestureEvent("nod");
+              }
             }
           }
 
@@ -388,11 +427,13 @@ export function LiveCaptureView({ pendingRepair }: LiveCaptureViewProps) {
 
       rafRef.current = requestAnimationFrame(renderLoop);
     } catch (err) {
-      setMpStatus(
-        err instanceof Error
-          ? `Camera and microphone unavailable: ${err.message}`
-          : "Camera and microphone unavailable."
-      );
+      if (isMountedRef.current) {
+        setMpStatus(
+          err instanceof Error
+            ? `Camera and microphone unavailable: ${err.message}`
+            : "Camera and microphone unavailable."
+        );
+      }
     }
   };
 
@@ -400,7 +441,6 @@ export function LiveCaptureView({ pendingRepair }: LiveCaptureViewProps) {
     if (!streamRef.current) return;
 
     if (isRecording) {
-      // Stop recording and encode 16 kHz mono PCM WAV
       isRecordingRef.current = false;
       setIsRecording(false);
       stopAudioRecorder();
@@ -414,7 +454,20 @@ export function LiveCaptureView({ pendingRepair }: LiveCaptureViewProps) {
       }
 
       const resampled = resampleLinear(merged, sampleRateRef.current, TARGET_SAMPLE_RATE);
-      const wavBytes = encodePcm16Wav(resampled, TARGET_SAMPLE_RATE);
+      let wavBytes: Uint8Array;
+      try {
+        wavBytes = encodePcm16Wav(resampled, TARGET_SAMPLE_RATE, {
+          enforceMinLength: true,
+        });
+      } catch (err) {
+        setMpStatus(
+          err instanceof Error
+            ? err.message
+            : "Recording was too short. Speak for at least 1 second."
+        );
+        return;
+      }
+
       const wavB64 = uint8ArrayToBase64(wavBytes);
       setLastRecordedWavB64(wavB64);
 
@@ -422,7 +475,9 @@ export function LiveCaptureView({ pendingRepair }: LiveCaptureViewProps) {
       const mouthStrip = buildThreeFrameMouthStripBase64();
 
       setIsAnalyzing(true);
-      setMpStatus("Sending 16 kHz WAV, 30-FPS lip kinematics, and mouth strip to POST /api/analyze...");
+      setMpStatus(
+        "Sending 16 kHz WAV, 30-FPS lip kinematics, and mouth strip to POST /api/analyze..."
+      );
       try {
         const result = await analyzeUtterance({
           audio_wav_b64: wavB64,
@@ -432,24 +487,39 @@ export function LiveCaptureView({ pendingRepair }: LiveCaptureViewProps) {
           audio_only_hint: roughHint.trim() || null,
           scenario_id: null,
         });
+        if (!isMountedRef.current) return;
         setAnalysis(result);
         setConfirmedCandidateId(null);
         setConfirmedText(null);
         setVoiceRes(null);
         setVoiceError(null);
         setRepairNote(null);
-        setMpStatus(
-          `Analyzed via ${result.model_used} + ${result.decision_model_used}` +
-            (typeof result.latency_ms === "number" ? ` in ${result.latency_ms} ms.` : ".")
-        );
+
+        const latencySuffix =
+          typeof result.latency_ms === "number" ? ` in ${result.latency_ms} ms.` : ".";
+        if (result.source === "live_gemini_api") {
+          setMpStatus(
+            `Analyzed via ${result.model_used} + ${result.decision_model_used}${latencySuffix}`
+          );
+        } else if (result.source === "deterministic_fallback") {
+          setMpStatus(
+            `Offline deterministic fallback returned (no server Gemini API key configured)${latencySuffix}`
+          );
+        } else {
+          setMpStatus(`Scripted illustrative trace returned${latencySuffix}`);
+        }
       } catch (err) {
-        setMpStatus(
-          err instanceof Error
-            ? `Analysis failed: ${err.message}`
-            : "Failed to reach /api/analyze."
-        );
+        if (isMountedRef.current) {
+          setMpStatus(
+            err instanceof Error
+              ? `Analysis failed: ${err.message}`
+              : "Failed to reach /api/analyze."
+          );
+        }
       } finally {
-        setIsAnalyzing(false);
+        if (isMountedRef.current) {
+          setIsAnalyzing(false);
+        }
       }
       return;
     }
@@ -461,7 +531,9 @@ export function LiveCaptureView({ pendingRepair }: LiveCaptureViewProps) {
     bilabialRef.current = 0;
     recordStartMsRef.current = performance.now();
 
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     if (AudioCtx) {
       const ctx = new AudioCtx();
       sampleRateRef.current = ctx.sampleRate;
@@ -484,21 +556,28 @@ export function LiveCaptureView({ pendingRepair }: LiveCaptureViewProps) {
   };
 
   const handleTryLiveVoiceRepair = async () => {
-    const activeNonce = analysis?.session_nonce ?? pendingRepair?.sessionNonce ?? `live_${Date.now()}`;
+    const activeNonce =
+      analysis?.session_nonce ?? pendingRepair?.sessionNonce ?? `live_${Date.now()}`;
     const activeQuestion =
       analysis?.binary_repair_question ??
       pendingRepair?.question ??
       "Did you mean the first option?";
     const activeCandidates =
       analysis?.candidates.map((c) => c.text) ?? pendingRepair?.candidates ?? [];
+    const activeToken =
+      analysis?.candidate_set_token ?? pendingRepair?.candidateSetToken ?? "";
 
-    setLiveSessionMsg("Requesting ephemeral gemini-live-1 session token from /api/live-session...");
+    setLiveSessionMsg(
+      "Requesting ephemeral gemini-live-1 session token from /api/live-session..."
+    );
     try {
       const resp = await createLiveSession({
         session_nonce: activeNonce,
         binary_repair_question: activeQuestion,
         prior_candidates: activeCandidates,
+        candidate_set_token: activeToken,
       });
+      if (!isMountedRef.current) return;
 
       if (!resp.live_available || !resp.auth_token || !resp.interaction_id) {
         setLiveSessionMsg(
@@ -510,28 +589,38 @@ export function LiveCaptureView({ pendingRepair }: LiveCaptureViewProps) {
 
       if (!streamRef.current) {
         setLiveSessionMsg(
-          `Ephemeral token minted (${resp.model_used}, ${resp.live_quota_remaining_today} remaining today). Enable camera and mic to connect WebRTC audio.`
+          `Ephemeral token minted (${resp.model_used}, ${resp.live_quota_remaining_today} remaining today). Enable camera and mic to connect audio-only WebRTC.`
         );
         return;
       }
 
+      // P1-5: Strictly pass audio-only MediaStream so camera video NEVER streams to gemini-live-1
+      const audioOnlyStream = createAudioOnlyStream(streamRef.current);
+
       const handle = await startEphemeralLiveRepair({
         interactionId: resp.interaction_id,
         authToken: resp.auth_token,
-        mediaStream: streamRef.current,
+        mediaStream: audioOnlyStream,
         audioElement: remoteWebRtcAudioRef.current,
       });
+      if (!isMountedRef.current) {
+        await handle.stop();
+        return;
+      }
+
       liveHandleRef.current = handle;
       setLiveSessionActive(true);
       setLiveSessionMsg(
-        `Connected to ${resp.model_used} (${resp.api_version}) via ephemeral WebRTC token. Remaining daily sessions: ${resp.live_quota_remaining_today}.`
+        `Connected audio-only to ${resp.model_used} (${resp.api_version}) via ephemeral WebRTC token. Remaining daily sessions: ${resp.live_quota_remaining_today}.`
       );
     } catch (err) {
-      setLiveSessionMsg(
-        err instanceof Error
-          ? `Live WebRTC repair unavailable (${err.message}). Use instant Yes or No buttons below.`
-          : "Live WebRTC repair unavailable. Use instant Yes or No buttons below."
-      );
+      if (isMountedRef.current) {
+        setLiveSessionMsg(
+          err instanceof Error
+            ? `Live WebRTC repair unavailable (${err.message}). Use instant Yes or No buttons below.`
+            : "Live WebRTC repair unavailable. Use instant Yes or No buttons below."
+        );
+      }
     }
   };
 
@@ -549,6 +638,7 @@ export function LiveCaptureView({ pendingRepair }: LiveCaptureViewProps) {
           candidate_id: candidate.id,
           confirmed_text: candidate.text,
           confirmation_method: method,
+          candidate_set_token: analysis.candidate_set_token ?? "",
         });
         const voiced = await voiceConfirmed({
           session_nonce: analysis.session_nonce,
@@ -591,6 +681,7 @@ export function LiveCaptureView({ pendingRepair }: LiveCaptureViewProps) {
           prev
             ? {
                 ...prev,
+                candidate_set_token: refined.candidate_set_token ?? prev.candidate_set_token,
                 candidates: refined.candidates,
                 binary_repair_question: refined.followup_yes_no_question,
               }
@@ -610,6 +701,8 @@ export function LiveCaptureView({ pendingRepair }: LiveCaptureViewProps) {
     [analysis, roughHint]
   );
 
+  const routingChoice = analysis?.decision_gate.routing_action.choice;
+
   return (
     <div id="panel-live" role="tabpanel" aria-labelledby="tab-live" className="space-y-6">
       <audio ref={confirmedAudioRef} className="hidden" />
@@ -619,7 +712,9 @@ export function LiveCaptureView({ pendingRepair }: LiveCaptureViewProps) {
       <div className="space-y-2 pt-2">
         <h1 className="hero-headline">Live camera and microphone repair</h1>
         <p className="type-body prose-measure m-0" style={{ color: "var(--text-muted)" }}>
-          Audio and 30-FPS lip landmarks run only while active and are never stored (store=False).
+          Camera landmarks run locally in your browser; when you analyze or repair, short audio and
+          optional mouth crops are processed by the Gemini API (store=False, not stored by this
+          app).
         </p>
       </div>
 
@@ -704,12 +799,7 @@ export function LiveCaptureView({ pendingRepair }: LiveCaptureViewProps) {
                   : "1px solid var(--border-hairline)",
               }}
             >
-              <video
-                ref={videoRef}
-                muted
-                playsInline
-                className="w-full h-full object-cover"
-              />
+              <video ref={videoRef} muted playsInline className="w-full h-full object-cover" />
               <canvas
                 ref={overlayCanvasRef}
                 className="absolute inset-0 w-full h-full pointer-events-none"
@@ -897,10 +987,45 @@ export function LiveCaptureView({ pendingRepair }: LiveCaptureViewProps) {
             <DecisionGateMeters
               gate={analysis.decision_gate}
               decisionModel={analysis.decision_model_used}
-              sourceLabel={`Live capture (${analysis.model_used})`}
+              source={analysis.source}
+              modelUsed={analysis.model_used}
               latencyMs={analysis.latency_ms}
             />
           </section>
+
+          {routingChoice === "highlight_negation_guard" && (
+            <div
+              role="region"
+              aria-label="Negation polarity guard"
+              className="rounded-xl p-4 flex items-start gap-3"
+              style={{
+                backgroundColor: "var(--state-overwrite-bg)",
+                borderLeft: "4px solid var(--state-overwrite-border)",
+                borderTop: "1px solid var(--state-overwrite-border)",
+                borderRight: "1px solid var(--state-overwrite-border)",
+                borderBottom: "1px solid var(--state-overwrite-border)",
+              }}
+            >
+              <ShieldAlert
+                size={20}
+                className="shrink-0 mt-0.5"
+                style={{ color: "var(--state-overwrite-text)" }}
+                aria-hidden="true"
+              />
+              <div className="space-y-0.5">
+                <p
+                  className="type-body font-semibold m-0"
+                  style={{ color: "var(--state-overwrite-text)" }}
+                >
+                  Negation polarity guard active
+                </p>
+                <p className="type-sm m-0" style={{ color: "var(--text-primary)" }}>
+                  Verify whether your intended phrase is a refusal or affirmative request before
+                  confirming.
+                </p>
+              </div>
+            </div>
+          )}
 
           <ConfirmationDeck
             candidates={analysis.candidates}
@@ -911,9 +1036,11 @@ export function LiveCaptureView({ pendingRepair }: LiveCaptureViewProps) {
             onRepairAnswer={handleRepairAnswer}
             isRepairLoading={isRepairLoading}
             repairStatusNote={repairNote}
+            autoOpenBinaryRepair={routingChoice === "binary_yes_no_first"}
             onStartLiveVoiceRepair={() => void handleTryLiveVoiceRepair()}
             externalGestureEvent={gestureEvent}
             onExternalGestureConsumed={() => setGestureEvent(null)}
+            cancelDwellTick={cancelDwellTick}
           />
 
           <VoicingBar

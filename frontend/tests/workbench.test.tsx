@@ -1,6 +1,6 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../src/App";
@@ -36,6 +36,9 @@ function mockDefaultFetch(overrides?: {
       const payload = custom ?? {
         ...FALLBACK_SCENARIOS[0].precomputed_analysis,
         source: "live_gemini_api",
+        model_used: "gemini-helium",
+        decision_model_used: "gemini-decision-2",
+        candidate_set_token: "live_candidate_set_sig",
         latency_ms: 285,
       };
       return new Response(JSON.stringify(payload), {
@@ -61,6 +64,7 @@ function mockDefaultFetch(overrides?: {
     if (url.endsWith("/api/voice-confirmed")) {
       const custom = overrides?.onVoiceConfirmed?.(body);
       const payload = custom ?? {
+        source: "live_gemini_tts",
         audio_wav_b64: FALLBACK_SCENARIOS[0].sample_audio_wav_b64,
         mime_type: "audio/wav",
         model_used: "gemini-3.8-flash-lite-tts",
@@ -78,6 +82,7 @@ function mockDefaultFetch(overrides?: {
       const custom = overrides?.onRepairTurn?.(body);
       const payload = custom ?? {
         session_nonce: body?.session_nonce ?? "demo_chair_heel_negation",
+        candidate_set_token: "repaired_candidate_set_sig",
         candidates: [
           {
             id: "rep_1",
@@ -116,7 +121,7 @@ describe("Say It My Way Workbench & Accessibility Suite", () => {
     document.documentElement.setAttribute("data-theme", "daylight");
   });
 
-  it("renders mute-safe Click-1 workbench without camera prompt or login wall", async () => {
+  it("renders mute-safe Click-1 workbench as scripted illustrative trace without camera prompt", async () => {
     const getUserMedia = vi.fn();
     Object.defineProperty(navigator, "mediaDevices", {
       configurable: true,
@@ -135,10 +140,11 @@ describe("Say It My Way Workbench & Accessibility Suite", () => {
 
     expect(screen.getByRole("radio", { name: "Chair & heel discomfort" })).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: "A case our system got wrong" })).toBeInTheDocument();
-    expect(screen.getByText("Audio-only baseline")).toBeInTheDocument();
-    expect(screen.getByText("Say It My Way: audio + 30-FPS lip movement")).toBeInTheDocument();
+    expect(screen.getByText("Scripted illustrative trace")).toBeInTheDocument();
+    expect(screen.getByText("Negation polarity guard active")).toBeInTheDocument();
+
     await waitFor(() => {
-      expect(screen.queryByText(/built-in offline fixtures/i)).not.toBeInTheDocument();
+      expect(screen.queryByText(/Scripted illustrative fixture/i)).not.toBeInTheDocument();
     });
     expect(getUserMedia).not.toHaveBeenCalled();
   });
@@ -148,18 +154,23 @@ describe("Say It My Way Workbench & Accessibility Suite", () => {
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.queryByText(/built-in offline fixtures/i)).not.toBeInTheDocument();
+      expect(screen.queryByText(/Scripted illustrative fixture/i)).not.toBeInTheDocument();
     });
     expect(screen.getByText("Voicing locked until speaker confirms")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Play confirmed Gemini voice/i })).not.toBeInTheDocument();
-    expect(screen.getByText(/Auto-voice blocked \(false\)/i)).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Play confirmed Gemini voice/i })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByText("Auto-voicing locked by speaker-confirmation policy")
+    ).toBeInTheDocument();
 
     for (const s of FALLBACK_SCENARIOS) {
       expect(s.precomputed_analysis.decision_gate.auto_voice_allowed).toBe(false);
+      expect(s.precomputed_analysis.source).toBe("scripted_illustrative_trace");
     }
   });
 
-  it("unlocks Gemini TTS voicing with SynthID provenance only after /api/confirm -> /api/voice-confirmed", async () => {
+  it("unlocks Gemini TTS voicing with SynthID provenance and sends candidate_set_token on /api/confirm", async () => {
     const user = userEvent.setup();
     const onConfirm = vi.fn();
     const onVoiceConfirmed = vi.fn();
@@ -173,7 +184,12 @@ describe("Say It My Way Workbench & Accessibility Suite", () => {
     await user.click(option1);
 
     await waitFor(() => {
-      expect(onConfirm).toHaveBeenCalledTimes(1);
+      expect(onConfirm).toHaveBeenCalledWith(
+        expect.objectContaining({
+          candidate_id: "cand_1",
+          candidate_set_token: "offline_fixture_token",
+        })
+      );
       expect(onVoiceConfirmed).toHaveBeenCalledTimes(1);
     });
 
@@ -188,15 +204,76 @@ describe("Say It My Way Workbench & Accessibility Suite", () => {
     expect(screen.getByRole("button", { name: /Play original audio/i })).toBeEnabled();
   });
 
-  it("supports keyboard shortcuts (1 confirms, 0 opens None of these repair)", async () => {
+  it("honestly labels deterministic_fallback for /api/analyze and /api/voice-confirmed when no key exists", async () => {
+    const user = userEvent.setup();
+    mockDefaultFetch({
+      onAnalyze: () => ({
+        ...FALLBACK_SCENARIOS[0].precomputed_analysis,
+        source: "deterministic_fallback",
+        model_used: "deterministic-fallback",
+        decision_model_used: "deterministic-fallback",
+        candidate_set_token: "fallback_sig",
+        latency_ms: 12,
+      }),
+      onVoiceConfirmed: (body: unknown) => ({
+        source: "deterministic_fallback",
+        audio_wav_b64: FALLBACK_SCENARIOS[0].sample_audio_wav_b64,
+        mime_type: "audio/wav",
+        model_used: "synthetic-tone-fallback",
+        provenance_label: "Offline synthetic tone preview (no Gemini TTS called)",
+        confirmed_text: (body as { confirmed_text?: string })?.confirmed_text ?? "",
+        latency_ms: 8,
+      }),
+    });
+
+    render(<App />);
+
+    await user.click(screen.getByRole("button", { name: /Run live Gemini API check/i }));
+    await waitFor(() => {
+      expect(
+        screen.getByText(/Offline deterministic fallback \(no server key\)/i)
+      ).toBeInTheDocument();
+    });
+    expect(screen.queryByText(/Live Gemini API check completed/i)).not.toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("button", { name: /Don't move my chair, my heel hurts\./i })
+    );
+    await waitFor(() => {
+      expect(
+        screen.getByText(/Offline synthetic tone preview \(no Gemini TTS called\)/i)
+      ).toBeInTheDocument();
+    });
+    expect(
+      screen.queryByText(/AI-voiced via Gemini \(SynthID watermark preserved\)/i)
+    ).not.toBeInTheDocument();
+  });
+
+  it("does NOT fire keyboard shortcuts 1-3 when focus is on a tab or external button", async () => {
     const onConfirm = vi.fn();
     mockDefaultFetch({ onConfirm });
 
     render(<App />);
 
-    fireEvent.keyDown(window, { key: "0" });
-    expect(screen.getByText("One-turn binary repair question")).toBeInTheDocument();
+    // Focus a tab in the masthead -> pressing "1" MUST NOT confirm Option 1
+    const sandboxTab = screen.getByRole("tab", { name: "Sandbox replay" });
+    sandboxTab.focus();
+    fireEvent.keyDown(window, { key: "1" });
+    expect(onConfirm).not.toHaveBeenCalled();
 
+    // Focus an external button outside the deck -> pressing "1" MUST NOT confirm Option 1
+    const liveCheckBtn = screen.getByRole("button", { name: /Run live Gemini API check/i });
+    liveCheckBtn.focus();
+    fireEvent.keyDown(window, { key: "1" });
+    expect(onConfirm).not.toHaveBeenCalled();
+
+    // Focus inside the confirmation deck -> pressing "1" DOES confirm Option 1
+    const option1 = screen.getByRole("button", {
+      name: /Don't move my chair, my heel hurts\./i,
+    });
+    act(() => {
+      option1.focus();
+    });
     fireEvent.keyDown(window, { key: "1" });
     await waitFor(() => {
       expect(onConfirm).toHaveBeenCalledWith(
@@ -208,10 +285,11 @@ describe("Say It My Way Workbench & Accessibility Suite", () => {
     });
   });
 
-  it("runs 1-turn binary Yes/No repair via /api/repair-turn while keeping voicing locked", async () => {
+  it("runs 1-turn binary Yes/No repair via /api/repair-turn, updates candidate_set_token, and keeps voicing locked", async () => {
     const user = userEvent.setup();
     const onRepairTurn = vi.fn();
-    mockDefaultFetch({ onRepairTurn });
+    const onConfirm = vi.fn();
+    mockDefaultFetch({ onRepairTurn, onConfirm });
 
     render(<App />);
 
@@ -231,10 +309,21 @@ describe("Say It My Way Workbench & Accessibility Suite", () => {
     });
 
     expect(screen.getByText("Voicing locked until speaker confirms")).toBeInTheDocument();
-    expect(screen.getByText(/Please leave my chair where it is\./i)).toBeInTheDocument();
+    const newCard = screen.getByRole("button", {
+      name: /Please leave my chair where it is\./i,
+    });
+    await user.click(newCard);
+
+    await waitFor(() => {
+      expect(onConfirm).toHaveBeenCalledWith(
+        expect.objectContaining({
+          candidate_set_token: "repaired_candidate_set_sig",
+        })
+      );
+    });
   });
 
-  it("displays honest /p, b, m/ intra-viseme failure explanation on 'A case our system got wrong'", async () => {
+  it("displays honest /p, b, m/ failure explanation and auto-opens binary repair on 'A case our system got wrong'", async () => {
     const user = userEvent.setup();
     mockDefaultFetch();
     render(<App />);
@@ -247,6 +336,8 @@ describe("Say It My Way Workbench & Accessibility Suite", () => {
     expect(
       screen.getByRole("button", { name: /Pass the mat, please\./i })
     ).toBeInTheDocument();
+    // P2 routing_action = binary_yes_no_first auto-opens the binary repair panel
+    expect(screen.getByText("One-turn binary repair question")).toBeInTheDocument();
   });
 
   it("posts real scenario WAV and 30-FPS kinematics to /api/analyze on 'Run live Gemini API check'", async () => {
@@ -266,10 +357,12 @@ describe("Say It My Way Workbench & Accessibility Suite", () => {
         scenario_id: "chair_heel_negation",
       })
     );
-    expect(screen.getByText(/Live check completed via gemini-helium/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Live Gemini API check completed via gemini-helium/i)
+    ).toBeInTheDocument();
   });
 
-  it("renders Offline benchmark citations, non-clinical scope, and Worst-case stress text toggle", async () => {
+  it("renders Offline benchmark non-clinical participant wording, citations, and Worst-case stress text toggle", async () => {
     const user = userEvent.setup();
     mockDefaultFetch();
     render(<App />);
@@ -279,6 +372,8 @@ describe("Say It My Way Workbench & Accessibility Suite", () => {
     await waitFor(() => {
       expect(screen.getByText(/Four-arm ablation table/i)).toBeInTheDocument();
     });
+    expect(screen.getByText("Raw participant audio files committed")).toBeInTheDocument();
+    expect(screen.queryByText("Raw patient files committed")).not.toBeInTheDocument();
     expect(screen.getByText(/Rudzicz, F\., Namasivayam/i)).toBeInTheDocument();
     expect(screen.getByText(/CREMA-D/i)).toBeInTheDocument();
     expect(screen.getByText(/Strictly non-clinical/i)).toBeInTheDocument();
@@ -286,7 +381,67 @@ describe("Say It My Way Workbench & Accessibility Suite", () => {
     await user.click(screen.getByRole("radio", { name: "Worst-case stress text" }));
     expect(screen.getByText("Worst-case layout stress preview")).toBeInTheDocument();
     expect(screen.getByText(/عبد الرحمن آل ثاني/)).toBeInTheDocument();
-    expect(screen.getByText(/Zero-candidate fallback check \(0 candidates\)/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Zero-candidate fallback check \(0 candidates\)/i)
+    ).toBeInTheDocument();
+  });
+
+  it("supports arrow-key roving tabIndex on tabs and omits aria-controls on inactive tabs", async () => {
+    mockDefaultFetch();
+    render(<App />);
+
+    const sandboxTab = screen.getByRole("tab", { name: "Sandbox replay" });
+    const liveTab = screen.getByRole("tab", { name: "Live camera & mic" });
+    const benchTab = screen.getByRole("tab", { name: "Offline benchmark" });
+
+    expect(sandboxTab).toHaveAttribute("aria-controls", "panel-sandbox");
+    expect(liveTab).not.toHaveAttribute("aria-controls");
+    expect(benchTab).not.toHaveAttribute("aria-controls");
+    expect(sandboxTab.tabIndex).toBe(0);
+    expect(liveTab.tabIndex).toBe(-1);
+
+    sandboxTab.focus();
+    fireEvent.keyDown(sandboxTab, { key: "ArrowRight" });
+    await waitFor(() => {
+      expect(liveTab).toHaveAttribute("aria-selected", "true");
+    });
+    expect(liveTab.tabIndex).toBe(0);
+    expect(sandboxTab).not.toHaveAttribute("aria-controls");
+  });
+
+  it("refuses head-nod confirmation without explicit card focus, and confirms only once a card is focused", async () => {
+    const user = userEvent.setup();
+    const onConfirm = vi.fn();
+    mockDefaultFetch({ onConfirm });
+    render(<App />);
+
+    // P1-6: Head nod without explicitly focusing a candidate card MUST NOT confirm Option 1
+    await user.click(screen.getByRole("button", { name: /Simulate head nod \(600 ms\)/i }));
+    expect(
+      screen.getByText("Focus a candidate card first before confirming with a head nod.")
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+    expect(onConfirm).not.toHaveBeenCalled();
+
+    // Explicitly focus Option 2, then trigger 600 ms head-nod dwell -> confirms Option 2!
+    const option2 = screen.getByRole("button", {
+      name: /Don't move me yet, wait a minute\./i,
+    });
+    fireEvent.focus(option2);
+    await user.click(screen.getByRole("button", { name: /Simulate head nod \(600 ms\)/i }));
+    expect(screen.getByRole("progressbar")).toBeInTheDocument();
+
+    await waitFor(
+      () => {
+        expect(onConfirm).toHaveBeenCalledWith(
+          expect.objectContaining({
+            candidate_id: "cand_2",
+            confirmation_method: "head_nod",
+          })
+        );
+      },
+      { timeout: 1800 }
+    );
   });
 
   it("toggles Daylight and Evening themes on documentElement", async () => {
@@ -297,28 +452,6 @@ describe("Say It My Way Workbench & Accessibility Suite", () => {
     expect(document.documentElement.getAttribute("data-theme")).toBe("daylight");
     await user.click(screen.getByRole("radio", { name: "Evening" }));
     expect(document.documentElement.getAttribute("data-theme")).toBe("ink");
-  });
-
-  it("completes 600 ms simulated head-nod dwell to confirm focused candidate", async () => {
-    const user = userEvent.setup();
-    const onConfirm = vi.fn();
-    mockDefaultFetch({ onConfirm });
-    render(<App />);
-
-    await user.click(screen.getByRole("button", { name: /Simulate head nod \(600 ms\)/i }));
-    expect(screen.getByRole("progressbar")).toBeInTheDocument();
-
-    await waitFor(
-      () => {
-        expect(onConfirm).toHaveBeenCalledWith(
-          expect.objectContaining({
-            candidate_id: "cand_1",
-            confirmation_method: "head_nod",
-          })
-        );
-      },
-      { timeout: 1800 }
-    );
   });
 
   it("has zero API key leaks, zero transition:all, and never uses track.enabled=false to stop tracks", () => {

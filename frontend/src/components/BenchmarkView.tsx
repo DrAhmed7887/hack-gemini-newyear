@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import {
   FALLBACK_BENCHMARK_SUMMARY,
   WORST_CASE_STRESS_DATA,
@@ -6,13 +6,13 @@ import {
 import { fetchEvalSummary } from "../services/api";
 import type { BenchmarkSummary } from "../types/api";
 
-function formatPct(value: number | null): string {
-  if (value === null || !Number.isFinite(value)) return "—";
+function formatPct(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return "—";
   return `${(value * 100).toFixed(1)}%`;
 }
 
-function formatDecimal(value: number | null): string {
-  if (value === null || !Number.isFinite(value)) return "—";
+function formatDecimal(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return "—";
   return value.toFixed(3);
 }
 
@@ -27,6 +27,7 @@ export function BenchmarkView() {
   const [summary, setSummary] = useState<BenchmarkSummary>(FALLBACK_BENCHMARK_SUMMARY);
   const [fromFile, setFromFile] = useState(false);
   const [stressMode, setStressMode] = useState(false);
+  const modeRadioRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
   useEffect(() => {
     let active = true;
@@ -41,6 +42,18 @@ export function BenchmarkView() {
   }, []);
 
   const displayedSummary = stressMode ? WORST_CASE_STRESS_DATA.summary : summary;
+  const hasCoverageColumn = displayedSummary.arms.some(
+    (arm) => arm.auto_accept_coverage !== undefined && arm.auto_accept_coverage !== null
+  );
+
+  const handleModeKeyDown = (event: KeyboardEvent<HTMLButtonElement>, idx: number) => {
+    if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+      event.preventDefault();
+      const nextIdx = (idx + 1) % 2;
+      setStressMode(nextIdx === 1);
+      modeRadioRefs.current[nextIdx]?.focus();
+    }
+  };
 
   return (
     <div id="panel-benchmark" role="tabpanel" aria-labelledby="tab-benchmark" className="space-y-8">
@@ -48,31 +61,41 @@ export function BenchmarkView() {
         <div className="space-y-2">
           <h1 className="hero-headline">Offline benchmark and safety boundaries</h1>
           <p className="type-body prose-measure m-0" style={{ color: "var(--text-muted)" }}>
-            Zero-leakage four-arm ablation results, articulatory limits, and everyday non-clinical
-            scope for adults (18+).
+            Four-arm ablation results, articulatory limits, and everyday non-clinical scope for
+            adults (18+).
           </p>
         </div>
 
-        {/* break-ui Worst-Case Stress Toggle */}
+        {/* break-ui Worst-Case Stress Toggle with Roving Tabindex */}
         <div
           className="segmented-track shrink-0"
           role="radiogroup"
           aria-label="Benchmark display data mode"
         >
           <button
+            ref={(el) => {
+              modeRadioRefs.current[0] = el;
+            }}
             type="button"
             role="radio"
+            tabIndex={!stressMode ? 0 : -1}
             aria-checked={!stressMode}
             onClick={() => setStressMode(false)}
+            onKeyDown={(e) => handleModeKeyDown(e, 0)}
             className="segmented-option"
           >
             Demo data
           </button>
           <button
+            ref={(el) => {
+              modeRadioRefs.current[1] = el;
+            }}
             type="button"
             role="radio"
+            tabIndex={stressMode ? 0 : -1}
             aria-checked={stressMode}
             onClick={() => setStressMode(true)}
+            onKeyDown={(e) => handleModeKeyDown(e, 1)}
             className="segmented-option"
           >
             Worst-case stress text
@@ -112,10 +135,7 @@ export function BenchmarkView() {
               >
                 {WORST_CASE_STRESS_DATA.speakerLabel}
               </p>
-              <p
-                className="type-body m-0 break-words"
-                style={{ color: "var(--text-primary)" }}
-              >
+              <p className="type-body m-0 break-words" style={{ color: "var(--text-primary)" }}>
                 “{WORST_CASE_STRESS_DATA.longUtterance}”
               </p>
               <p
@@ -146,7 +166,7 @@ export function BenchmarkView() {
         </section>
       )}
 
-      {/* Protocol Metadata Strip (Plain Typography + Hairline) */}
+      {/* Protocol Metadata & 4-Arm Ablation Table */}
       <section
         aria-label="Evaluation protocol verification"
         className="rounded-xl p-6 space-y-5"
@@ -187,15 +207,18 @@ export function BenchmarkView() {
           </div>
           <div>
             <div className="type-sm" style={{ color: "var(--text-muted)" }}>
-              Raw patient files committed
+              Raw participant audio files committed
             </div>
-            <div className="type-body font-semibold" style={{ color: "var(--state-confirmed-text)" }}>
+            <div
+              className="type-body font-semibold"
+              style={{ color: "var(--state-confirmed-text)" }}
+            >
               {displayedSummary.protocol.raw_patient_files_committed}
             </div>
           </div>
           <div>
             <div className="type-sm" style={{ color: "var(--text-muted)" }}>
-              Held-out speakers
+              Evaluation strata
             </div>
             <div className="type-body font-semibold" style={{ color: "var(--text-primary)" }}>
               {displayedSummary.protocol.speaker_count !== null
@@ -219,35 +242,61 @@ export function BenchmarkView() {
           <table className="w-full border-collapse text-left tabular-nums">
             <thead>
               <tr style={{ borderBottom: "2px solid var(--border-hairline)" }}>
-                <th className="py-3 pr-4 type-sm font-semibold" style={{ color: "var(--text-primary)" }}>
+                <th
+                  className="py-3 pr-4 type-sm font-semibold"
+                  style={{ color: "var(--text-primary)" }}
+                >
                   Evaluation arm
                 </th>
-                <th className="py-3 px-3 type-sm font-semibold" style={{ color: "var(--text-primary)" }}>
+                <th
+                  className="py-3 px-3 type-sm font-semibold"
+                  style={{ color: "var(--text-primary)" }}
+                >
                   Speaker-Macro WER
                 </th>
-                <th className="py-3 px-3 type-sm font-semibold" style={{ color: "var(--text-primary)" }}>
+                <th
+                  className="py-3 px-3 type-sm font-semibold"
+                  style={{ color: "var(--text-primary)" }}
+                >
                   Recall@3
                 </th>
-                <th className="py-3 px-3 type-sm font-semibold" style={{ color: "var(--text-primary)" }}>
+                <th
+                  className="py-3 px-3 type-sm font-semibold"
+                  style={{ color: "var(--text-primary)" }}
+                >
                   Negation-Preservation Rate
                 </th>
-                <th className="py-3 px-3 type-sm font-semibold" style={{ color: "var(--text-primary)" }}>
+                <th
+                  className="py-3 px-3 type-sm font-semibold"
+                  style={{ color: "var(--text-primary)" }}
+                >
                   Unconfirmed Silent-Overwrite Rate
                 </th>
-                <th className="py-3 px-3 type-sm font-semibold" style={{ color: "var(--text-primary)" }}>
+                {hasCoverageColumn && (
+                  <th
+                    className="py-3 px-3 type-sm font-semibold"
+                    style={{ color: "var(--text-primary)" }}
+                  >
+                    Auto-accept coverage
+                  </th>
+                )}
+                <th
+                  className="py-3 px-3 type-sm font-semibold"
+                  style={{ color: "var(--text-primary)" }}
+                >
                   Out-of-Fold ECE
                 </th>
-                <th className="py-3 pl-3 type-sm font-semibold" style={{ color: "var(--text-primary)" }}>
+                <th
+                  className="py-3 pl-3 type-sm font-semibold"
+                  style={{ color: "var(--text-primary)" }}
+                >
                   p50 / p95 Latency
                 </th>
               </tr>
             </thead>
             <tbody>
               {displayedSummary.arms.map((arm) => (
-                <tr
-                  key={arm.arm_id}
-                  style={{ borderBottom: "1px solid var(--border-hairline)" }}
-                >
+                <tr key={arm.arm_id} style={{ borderBottom: "1px solid var(--border-hairline)" }}>
                   <td
                     className="py-3.5 pr-4 type-sm break-words max-w-[300px]"
                     style={{ color: "var(--text-primary)", fontWeight: 600 }}
@@ -276,10 +325,18 @@ export function BenchmarkView() {
                   >
                     {formatPct(arm.unconfirmed_silent_overwrite_rate)}
                   </td>
+                  {hasCoverageColumn && (
+                    <td className="py-3.5 px-3 type-sm" style={{ color: "var(--text-primary)" }}>
+                      {formatPct(arm.auto_accept_coverage)}
+                    </td>
+                  )}
                   <td className="py-3.5 px-3 type-sm" style={{ color: "var(--text-primary)" }}>
                     {formatDecimal(arm.oof_ece)}
                   </td>
-                  <td className="py-3.5 pl-3 type-sm whitespace-nowrap" style={{ color: "var(--text-muted)" }}>
+                  <td
+                    className="py-3.5 pl-3 type-sm whitespace-nowrap"
+                    style={{ color: "var(--text-muted)" }}
+                  >
                     {formatLatencyPair(arm.latency_p50_ms, arm.latency_p95_ms)}
                   </td>
                 </tr>
@@ -307,7 +364,10 @@ export function BenchmarkView() {
           <h2 className="type-heading m-0" style={{ color: "var(--text-primary)" }}>
             Dataset citations and isolation
           </h2>
-          <ul className="space-y-2.5 pl-5 m-0 type-body prose-measure" style={{ color: "var(--text-primary)" }}>
+          <ul
+            className="space-y-2.5 pl-5 m-0 type-body prose-measure"
+            style={{ color: "var(--text-primary)" }}
+          >
             <li>{displayedSummary.citation_torgo}</li>
             <li>{displayedSummary.citation_cremad}</li>
           </ul>
@@ -328,7 +388,10 @@ export function BenchmarkView() {
           <h2 className="type-heading m-0" style={{ color: "var(--text-primary)" }}>
             Scope and safety boundaries (adults 18+)
           </h2>
-          <ul className="space-y-2 pl-5 m-0 type-body prose-measure" style={{ color: "var(--text-primary)" }}>
+          <ul
+            className="space-y-2 pl-5 m-0 type-body prose-measure"
+            style={{ color: "var(--text-primary)" }}
+          >
             <li>
               Built for adults (18+) as an everyday speech-clarity and communication repair aid at
               home, work, or with a helper.
@@ -338,15 +401,15 @@ export function BenchmarkView() {
               instructions, or emergency triage.
             </li>
             <li>
-              Never auto-voices a guess: speech output unlocks only after an explicit speaker
-              confirmation token is verified.
+              Never auto-voices a guess: speech output unlocks only after an explicit single-use
+              speaker confirmation token is verified.
             </li>
             <li>
-              Camera and microphone remain off by default, run with store=False, and release every
-              media track immediately on Stop.
+              Camera and microphone remain off by default, run with store=False on Gemini API
+              calls, and release every media track immediately on Stop.
             </li>
             <li>
-              Gemini TTS output preserves SynthID watermarks verbatim and is labeled as AI-voiced
+              Live Gemini TTS output preserves SynthID watermarks verbatim and is labeled clearly
               beside the original audio replay.
             </li>
           </ul>
