@@ -38,7 +38,7 @@ token verified against server-issued candidates.
 
 ## How the Gemini API powers the runtime
 
-*(Official submission Gemini API write-up: 246 words, within the 150 to 300
+*(Official submission Gemini API write-up: 232 words, within the 150 to 300
 word limit.)*
 
 `Say It My Way` runs end to end on the official Google GenAI SDKs
