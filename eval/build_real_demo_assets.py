@@ -59,7 +59,7 @@ STARTER_TRACK_B_SPECS: tuple[dict[str, Any], ...] = (
         "viseme_rationale": (
             "[Editorial note] Track-B Arm B3 matched 'don't forget a jacket' at Rank 1 while Arm B4 "
             "(gemini-decision-2) scored 87.4% negation-flip risk and 78.4% lip-audio mismatch "
-            "(routing_action='confirm_3_cards', risk=0.506 > OOF tau=0.282), routing to explicit speaker confirmation."
+            "(routing_action='confirm_3_cards', risk={risk:.3f} > OOF tau={tau:.3f}), routing to explicit speaker confirmation."
         ),
         "binary_repair_question": "[Editorial note] Did you say 'Don't forget a jacket'?",
     },
@@ -249,7 +249,10 @@ def build_real_demo_assets_from_track_b() -> list[dict[str, Any]]:
                     "model_used": "gemini-3.5-flash-lite",
                     "decision_model_used": "gemini-decision-2",
                     "candidates": candidates,
-                    "viseme_rationale": spec["viseme_rationale"],
+                    "viseme_rationale": spec["viseme_rationale"].format(
+                        risk=float(tb_rec["b4_risk_score"]),
+                        tau=float(tb_rec["b4_oof_tau"]),
+                    ),
                     "binary_repair_question": spec["binary_repair_question"],
                     "decision_gate": {
                         "lip_audio_conflict": {

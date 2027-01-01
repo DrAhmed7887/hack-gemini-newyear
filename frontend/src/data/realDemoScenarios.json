@@ -985,7 +985,7 @@
           "viseme_match_note": "[Editorial note] Verbatim Arm B3 Rank-3 output exploring bilabial /b/ ('bucket') for explicit speaker choice."
         }
       ],
-      "viseme_rationale": "[Editorial note] Track-B Arm B3 matched 'don't forget a jacket' at Rank 1 while Arm B4 (gemini-decision-2) scored 87.4% negation-flip risk and 78.4% lip-audio mismatch (routing_action='confirm_3_cards', risk=0.506 > OOF tau=0.282), routing to explicit speaker confirmation.",
+      "viseme_rationale": "[Editorial note] Track-B Arm B3 matched 'don't forget a jacket' at Rank 1 while Arm B4 (gemini-decision-2) scored 87.4% negation-flip risk and 78.4% lip-audio mismatch (routing_action='confirm_3_cards', risk=0.466 > OOF tau=0.282), routing to explicit speaker confirmation.",
       "binary_repair_question": "[Editorial note] Did you say 'Don't forget a jacket'?",
       "decision_gate": {
         "lip_audio_conflict": {
