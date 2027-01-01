@@ -3,6 +3,7 @@ import { AlertTriangle, ShieldAlert, Sparkles } from "lucide-react";
 import {
   analyzeUtterance,
   confirmCandidate,
+  fetchScenarios,
   submitRepairTurn,
   voiceConfirmed,
 } from "../services/api";
@@ -218,8 +219,7 @@ export function SandboxView({
             /expired/i.test(firstErr.message)
           ) {
             const refreshed = await fetchScenarios();
-            setScenarios(refreshed);
-            const match = refreshed.find((s) => s.id === activeScenario.id);
+            const match = refreshed.scenarios.find((s) => s.id === scenarioId);
             const freshToken = match?.precomputed_analysis.candidate_set_token ?? tokenToUse;
             tokenToUse = freshToken;
             setActiveAnalysis((prev) =>
@@ -256,7 +256,7 @@ export function SandboxView({
         setIsConfirming(false);
       }
     },
-    [activeAnalysis, activeScenario.id, playBase64Wav]
+    [activeAnalysis, scenarioId, playBase64Wav]
   );
 
   const handleRepairAnswer = useCallback(

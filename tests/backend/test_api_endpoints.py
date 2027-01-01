@@ -436,7 +436,11 @@ def test_confirm_rejects_arbitrary_non_candidate_text_and_voice_enforces_single_
 
 def test_webrtc_session_requires_signed_candidate_set_and_blocks_prompt_injection() -> None:
     fake = FakeGeminiClient()
-    client, settings, _ = _build_test_client(fake_gemini=fake, live_max_rpd=1)
+    client, settings, _ = _build_test_client(
+        fake_gemini=fake,
+        live_max_rpd=1,
+        trust_proxy_headers=True,
+    )
 
     # Unsigned or tampered candidate_set_token -> 403
     r_missing = client.post(
