@@ -2,7 +2,7 @@
 
 > **One-line pitch (142 chars):** When weak or slurred speech makes AI guess wrong, Say It My Way fuses voice + lip movement, asks for confirmation, and voices only your words.
 
-**Live working app (zero login, incognito ready):** [https://drzayed-say-it-my-way.hf.space](https://drzayed-say-it-my-way.hf.space) · **Space repo:** [huggingface.co/spaces/DrZayed/say-it-my-way](https://huggingface.co/spaces/DrZayed/say-it-my-way)
+**Live working app (zero login, incognito ready):** [https://drzayed-say-it-my-way.hf.space](https://drzayed-say-it-my-way.hf.space) · **Demo video (1:55, 1080p):** [https://youtu.be/Uu8VwyLRhbk](https://youtu.be/Uu8VwyLRhbk) · **Space repo:** [huggingface.co/spaces/DrZayed/say-it-my-way](https://huggingface.co/spaces/DrZayed/say-it-my-way)
 
 `Say It My Way` is an everyday speech-clarity and speaker-controlled
 communication repair workbench built for **Build the future with the Gemini
