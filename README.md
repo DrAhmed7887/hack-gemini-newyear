@@ -29,7 +29,8 @@ token verified against server-issued candidates.
   WebRTC using server-minted ephemeral `auth_tokens`.
 - **Cloud Run / Google AI Studio Starter Tier ready:** Ships as a non-root
   container (`Dockerfile` + `.dockerignore` + `HEALTHCHECK`) where FastAPI
-  serves both `/api/*` and the compiled React 19 SPA (`--max-instances=1` with
+  serves both `/api/*` and the compiled React 19 SPA (`--max-instances=1`,
+  `TRUST_PROXY_HEADERS=1`, `CORS_ALLOWED_ORIGINS` set to the service URL, and
   `CONFIRMATION_HMAC_SECRET` set).
 
 ## How the Gemini API powers the runtime
