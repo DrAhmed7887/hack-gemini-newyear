@@ -78,11 +78,12 @@ CANDIDATE_TOP3_SCHEMA: dict[str, Any] = {
 SHARED_DOMAIN_CONTEXT = (
     "The adult speaker (18+) is speaking in English under background room noise and mild microphone muffling. "
     "Each clip is either: "
-    "(A) a short everyday conversational English sentence (for example about daily plans, time, travel, clothing, or asking to stop/don't do something), OR "
-    "(B) a 6-word spoken command following the structured syntax: "
+    "(A) a short everyday conversational English sentence, OR "
+    "(B) a 6-word spoken command following the standard GRID corpus grammar: "
     "<command: bin|lay|place|set> <color: blue|green|red|white> <preposition: at|by|in|with> "
     "<single letter a-z except w> <digit: zero|one|two|three|four|five|six|seven|eight|nine> "
     "<adverb: again|now|please|soon>. "
+    "Spell single digits 0-9 as English words ('zero' through 'nine'). "
     "Return strictly valid JSON with 'candidates' (3 distinct ranked English transcriptions, most likely first) "
     "and 'top1_confidence' (float in [0.0, 1.0])."
 )
@@ -93,15 +94,17 @@ SYSTEM_ARM_B2_AUDIO_ONLY = (
     + SHARED_DOMAIN_CONTEXT
 )
 
+# Out-of-corpus phonetic illustrations only (zero overlap with CREMA-D sentences or GRID words).
 SYSTEM_ARM_B3_AUDIOVISUAL = (
     "You are Say It My Way, an audio-visual speech recognition assistant for adults (18+). "
-    "Fuse the noisy speech audio with the chronological 6-frame lower-face mouth contact sheet (#1 to #6) "
-    "and the 30-FPS MediaPipe lip kinematics telemetry: "
-    "- Full bilabial lip seal (mouth_close >= 0.35, low lip_aperture) marks /p, b, m/ (e.g., 'bin', 'place', 'blue', 'by', 'please', 'maybe', 'meeting', 'stop', letters 'b'/'p'/'m'). "
-    "- Upper-teeth-on-lower-lip without full seal marks labiodental /f, v/ (e.g., 'forget', 'full', 'five', 'four', letters 'f'/'v'). "
-    "- Strong lip rounding/pucker marks /w, u, o, r/ (e.g., 'white', 'blue', 'with', 'we'll', 'way', 'would', 'one', 'two'). "
-    "- Unsealed tongue/teeth aperture marks alveolar/velar consonants (/t, d, n, s, z, l, g, k/, e.g., 'Don't', 'lay', 'set', 'green', 'at', 'in', 'now', 'soon'). "
-    "- When /b/, /p/, and /m/ share an identical external bilabial seal under noise, include the distinct plausible bilabial alternatives across your top-3 candidates. "
+    "Treat the speech audio as your primary acoustic anchor, and use the chronological 6-frame "
+    "lower-face mouth contact sheet (#1 to #6) plus per-frame MediaPipe lip kinematics (25-30 FPS) "
+    "strictly to disambiguate acoustically muffled consonants and vowels: "
+    "- Complete bilabial lip seal (mouth_close >= 0.35, low lip_aperture) marks /p, b, m/ consonants (as in 'pack', 'book', 'map') and rules out unsealed consonants. "
+    "- Upper-teeth-on-lower-lip contact without a complete lip seal marks labiodental /f, v/ (as in 'fish', 'van'). "
+    "- Strong lip rounding/pucker marks rounded sounds /w, u, o, r/ (as in 'water', 'moon', 'road'). "
+    "- Unsealed spread or open aperture marks alveolar/velar consonants (/t, d, n, s, z, l, k, g/, as in 'tree', 'sun', 'lake'). "
+    "- Never invent words that contradict clear spoken syllables in the audio. When /b/, /p/, and /m/ share an identical external bilabial seal under noise, include distinct plausible bilabial alternatives across your top-3 candidates. "
     + SHARED_DOMAIN_CONTEXT
 )
 
@@ -423,7 +426,7 @@ def run_track_b_av_ablation() -> dict[str, Any]:
         idx, rec = idx_rec
         uid = rec["utterance_id"]
         ab64 = noisy_b64_map[uid]
-        ck = f"b2_audio_lite_v1:{uid}:snr{TRACK_B_SNR_DB}:lpf{int(TRACK_B_LPF_CUTOFF_HZ)}"
+        ck = f"b2_audio_lite_v2_noleak:{uid}:snr{TRACK_B_SNR_DB}:lpf{int(TRACK_B_LPF_CUTOFF_HZ)}"
 
         def _do() -> dict[str, Any]:
             resp = get_client().interactions.create(
@@ -469,7 +472,7 @@ def run_track_b_av_ablation() -> dict[str, Any]:
         ab64 = noisy_b64_map[uid]
         jb64 = strip_b64_map[uid]
         blind_kin = build_blind_kinematic_telemetry(rec)
-        ck = f"b3_av_lite_v1:{uid}:snr{TRACK_B_SNR_DB}:lpf{int(TRACK_B_LPF_CUTOFF_HZ)}"
+        ck = f"b3_av_lite_v2_noleak:{uid}:snr{TRACK_B_SNR_DB}:lpf{int(TRACK_B_LPF_CUTOFF_HZ)}"
 
         def _do() -> dict[str, Any]:
             resp = get_client().interactions.create(
@@ -482,9 +485,10 @@ def run_track_b_av_ablation() -> dict[str, Any]:
                     {
                         "type": "text",
                         "text": (
-                            "Fuse the noisy speech audio with the chronological 6-frame mouth-ROI strip (#1 to #6) "
-                            "and 30-FPS MediaPipe lip kinematics JSON below to return the 3 most likely English "
-                            f"transcriptions.\nKinematics JSON:\n{json.dumps(blind_kin)}"
+                            "Treat the speech audio as your primary anchor and use the chronological "
+                            "6-frame mouth-ROI strip (#1 to #6) plus 25-30 FPS MediaPipe lip kinematics JSON "
+                            "below to return the 3 most likely English transcriptions.\n"
+                            f"Kinematics JSON:\n{json.dumps(blind_kin)}"
                         ),
                     },
                 ],
@@ -521,7 +525,7 @@ def run_track_b_av_ablation() -> dict[str, Any]:
         jb64 = strip_b64_map[uid]
         b1_hyp = b1_rows[idx]["hypothesis"]
         b3_row = b3_rows[idx]
-        ck_d = f"b4_av_dec2_v1:{uid}:snr{TRACK_B_SNR_DB}:lpf{int(TRACK_B_LPF_CUTOFF_HZ)}"
+        ck_d = f"b4_av_dec2_v2_noleak:{uid}:snr{TRACK_B_SNR_DB}:lpf{int(TRACK_B_LPF_CUTOFF_HZ)}"
 
         def _eval_dec(dec_inputs: list[dict[str, Any]]) -> dict[str, Any]:
             def _do() -> dict[str, Any]:
@@ -630,7 +634,7 @@ def run_track_b_av_ablation() -> dict[str, Any]:
         ),
         _summarize_arm(
             "arm_b3_audiovisual_top3",
-            "Arm B3: Audio + real 6-frame mouth-ROI strip + 30-FPS MediaPipe kinematics (gemini-3.5-flash-lite)",
+            "Arm B3: Audio + real 6-frame mouth-ROI strip + 25-30 FPS MediaPipe kinematics (gemini-3.5-flash-lite)",
             b3_rows,
         ),
         _summarize_arm(
@@ -735,17 +739,19 @@ def run_track_b_av_ablation() -> dict[str, Any]:
     )
     neg_count = sum(1 for r in dataset if tag_negation(r["reference"])["has_negation"])
 
+    crema_cb = contrast_breakdown["cremad_everyday_sentences"]
+    grid_cb = contrast_breakdown["grid_structured_commands"]
+    inter_cb = contrast_breakdown["inter_viseme_contrasts"]
+    intra_cb = contrast_breakdown["intra_viseme_pbm_honesty_controls"]
     intra_honesty_note = (
-        f"Across {len(intra_viseme_cases)} real GRID intra-viseme /b, p, m/ bilabial homophone controls "
-        "(where /b/, /p/, and /m/ share identical external 30-FPS lip closure), paired visual input "
-        f"yields {contrast_breakdown['intra_viseme_pbm_honesty_controls']['b3_audiovisual_wer']:.3f} WER vs "
-        f"{contrast_breakdown['intra_viseme_pbm_honesty_controls']['b2_audio_wer']:.3f} audio-only WER, "
-        f"whereas across {contrast_breakdown['inter_viseme_contrasts']['n']} visually distinct inter-viseme "
-        f"utterances visual lip fusion changes WER from {contrast_breakdown['inter_viseme_contrasts']['b2_audio_wer']:.3f} "
-        f"to {contrast_breakdown['inter_viseme_contrasts']['b3_audiovisual_wer']:.3f} and Recall@3 from "
-        f"{contrast_breakdown['inter_viseme_contrasts']['b2_audio_recall_at_3']*100:.1f}% to "
-        f"{contrast_breakdown['inter_viseme_contrasts']['b3_audiovisual_recall_at_3']*100:.1f}%. "
-        "Arm B4's out-of-fold gemini-decision-2 gate routes ambiguous bilabial items to explicit speaker confirmation."
+        f"Controlled paired modality check (exact same gemini-3.5-flash-lite model & domain prompt, zero corpus example words): "
+        f"on CREMA-D everyday sentences (n={crema_cb['n']}, 29.97 FPS), adding the 6-frame mouth-ROI strip + MediaPipe kinematics "
+        f"changes WER from {crema_cb['b2_audio_wer']:.3f} to {crema_cb['b3_audiovisual_wer']:.3f} and Recall@3 from "
+        f"{crema_cb['b2_audio_recall_at_3']*100:.1f}% to {crema_cb['b3_audiovisual_recall_at_3']*100:.1f}%; "
+        f"on fast 25-FPS GRID commands (n={grid_cb['n']}), WER shifts from {grid_cb['b2_audio_wer']:.3f} to {grid_cb['b3_audiovisual_wer']:.3f} "
+        f"(and {intra_cb['b2_audio_wer']:.3f} to {intra_cb['b3_audiovisual_wer']:.3f} on n={intra_cb['n']} intra-viseme /b, p, m/ bilabial controls "
+        f"where external lip seals are identical). Arm B4's out-of-fold gemini-decision-2 gate reduces Unconfirmed Silent-Overwrite Rate "
+        f"(USOR) to {arms_summary[3]['unconfirmed_silent_overwrite_rate']*100:.1f}% ({arms_summary[3]['usor_k_n']}) by routing ambiguous items to speaker confirmation."
     )
 
     generated_at = datetime.now(timezone.utc).isoformat()
@@ -774,7 +780,7 @@ def run_track_b_av_ablation() -> dict[str, Any]:
             "snr_db": TRACK_B_SNR_DB,
             "lpf_cutoff_hz": TRACK_B_LPF_CUTOFF_HZ,
             "mean_mediapipe_face_detection_rate": avg_face_det,
-            "lip_kinematics_source": "Real 30-FPS MediaPipe FaceLandmarker + privacy-safe 6-frame active-speech mouth-only ROI contact sheet JPEG (816x144)",
+            "lip_kinematics_source": "Real 25-30 FPS MediaPipe FaceLandmarker + privacy-safe 6-frame active-speech mouth-only ROI contact sheet JPEG (816x144)",
             "live_api_calls_this_run": live_calls,
             "total_cached_api_entries": len(api_cache),
         },

@@ -14,6 +14,9 @@ from eval.real_av_extractor import (
     select_grid_speaker_clips,
 )
 from eval.run_track_b_av_ablation import (
+    SHARED_DOMAIN_CONTEXT,
+    SYSTEM_ARM_B2_AUDIO_ONLY,
+    SYSTEM_ARM_B3_AUDIOVISUAL,
     build_blind_kinematic_telemetry,
     score_track_b_arm4_blind,
 )
@@ -181,3 +184,37 @@ def test_track_b_scoring_is_strictly_target_blind() -> None:
     assert captured_inputs[0] == captured_inputs[1]
     assert s1["risk_score"] == s2["risk_score"]
     assert s1["action"] == s2["action"]
+
+
+def test_b2_and_b3_prompts_contain_zero_cremad_target_words() -> None:
+    """Verify P1 invariant: zero CREMA-D target words leak into B2/B3 system prompts."""
+    import re
+
+    forbidden_cremad_words = {
+        "forget",
+        "jacket",
+        "couple",
+        "minutes",
+        "meeting",
+        "maybe",
+        "tomorrow",
+        "cold",
+        "alarm",
+        "clock",
+        "airplane",
+        "almost",
+        "full",
+        "dont",
+    }
+    for prompt_name, prompt_text in (
+        ("SHARED_DOMAIN_CONTEXT", SHARED_DOMAIN_CONTEXT),
+        ("SYSTEM_ARM_B2_AUDIO_ONLY", SYSTEM_ARM_B2_AUDIO_ONLY),
+        ("SYSTEM_ARM_B3_AUDIOVISUAL", SYSTEM_ARM_B3_AUDIOVISUAL),
+    ):
+        tokens = {
+            w.replace("'", "")
+            for w in re.findall(r"[A-Za-z']+", prompt_text.lower())
+        }
+        leaked = tokens & forbidden_cremad_words
+        assert not leaked, f"{prompt_name} leaked CREMA-D target words: {sorted(leaked)}"
+

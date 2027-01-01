@@ -280,7 +280,7 @@ export function LipKinematicsCanvas({
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2 type-sm tabular-nums">
         <span style={{ color: "var(--text-muted)" }}>
-          30-FPS lip contour and kinematics ({kinematics.fps} FPS, {kinematics.frame_count} frames)
+          Lip contour and kinematics ({kinematics.fps} FPS, {kinematics.frame_count} frames)
         </span>
         <button
           type="button"

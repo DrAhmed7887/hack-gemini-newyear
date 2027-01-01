@@ -36,24 +36,25 @@ token verified against server-issued candidates.
 
 ## How the Gemini API powers the runtime
 
-*(Official submission Gemini API write-up: 230 words, within the 150 to 300
+*(Official submission Gemini API write-up: 235 words, within the 150 to 300
 word limit.)*
 
 `Say It My Way` runs end to end on the official Google GenAI SDKs
 (`google-genai >= 3.11.0` in Python and `@google/genai >= 3.11.0` in TypeScript)
 pinned to `api_version="v1beta"` with `store=False` on every API interaction.
 Because continuous Live API video streams at 1 FPS, browser WebAssembly runs
-`@mediapipe/tasks-vision` `FaceLandmarker` locally at 30 to 60 FPS to capture
+`@mediapipe/tasks-vision` `FaceLandmarker` locally at 25 to 60 FPS to capture
 bilabial lip seals (`mouthClose`), lip rounding (`mouthPucker`), jaw aperture, a
-privacy-cropped three-frame mouth strip, and lateral head-shake negation cues.
+privacy-cropped six-frame mouth-ROI strip (three keyframes on live webcam push),
+and lateral head-shake negation cues.
 
 First, `POST /api/analyze` sends the 16 kHz audio waveform, optional mouth-ROI
-keyframes, and 30-FPS kinematic summary to `models/gemini-helium` (with
-automatic Free-Tier `429` circuit-breaker fallback to
-`models/gemini-3.5-flash-lite`) using JSON Schema structured output to produce
-three ranked everyday candidate phrases, a viseme rationale, a binary yes/no
-repair question, and an `HMAC-SHA256` signed `candidate_set_token`. Second,
-`models/gemini-decision-2` scores `lip_audio_conflict` (`noul`),
+strip, and kinematic summary to `models/gemini-helium` (with automatic Free-Tier
+`429` circuit-breaker fallback to `models/gemini-3.5-flash-lite`) using JSON
+Schema structured output to produce three ranked everyday candidate phrases, a
+viseme rationale, a binary yes/no repair question, and an `HMAC-SHA256` signed
+`candidate_set_token`. Second, `models/gemini-decision-2` evaluates audio,
+mouth-ROI strip, and kinematics to score `lip_audio_conflict` (`noul`),
 `negation_flip_risk` (`noul`), and `routing_action` (`choice`) in one parallel
 pass with zero output tokens. Third, when a speaker selects **None of these**,
 `POST /api/live-session` verifies `candidate_set_token` and mints an
@@ -74,7 +75,7 @@ CC BY 4.0; `TORGO`, Rudzicz et al. 2012) are disclosed in
 flowchart LR
     U["Adult Speaker (18+)<br/>Push-to-Speak Consent"] --> C["Browser Capture<br/>16 kHz WAV + Camera"]
     C --> MP["MediaPipe FaceLandmarker<br/>(WASM, 30-60 FPS, Local)"]
-    MP -->|"mouthClose, mouthPucker,<br/>headYaw + 3-frame ROI"| BE["FastAPI Server<br/>(v1beta, store=False)"]
+    MP -->|"mouthClose, mouthPucker,<br/>headYaw + mouth-ROI strip"| BE["FastAPI Server<br/>(v1beta, store=False)"]
     C -->|"16 kHz Mono PCM"| BE
     BE --> H["gemini-helium<br/>(429 fallback: 3.5-flash-lite)<br/>3 Candidates + Signed Digest"]
     BE --> D["gemini-decision-2<br/>(200 RPM / 10k RPD, 0 out tok)<br/>Conflict & Negation Gate"]
@@ -94,31 +95,44 @@ media files committed to Git:
 ### Track-B primary real audio-visual benchmark (`CREMA-D` + `GRID`, `n=48`, 8 verified disjoint speakers)
 
 Track-B (`eval/real_av_extractor.py` and `eval/run_track_b_av_ablation.py`)
-evaluates `48` real RGB video utterances (`24` everyday sentences from `CREMA-D`
-actors `1001..1004`, Cao et al. 2014, `ODbL v1.0`, plus `24` minimal-pair
-commands from `GRID` speakers `s2..s5`, Cooke et al. 2006, `CC BY 4.0`, Zenodo
-`3625687`) under deterministic speech-band room noise (`+0.5 dB` SNR, `1750 Hz`
-roll-off) using **8-fold Leave-One-Speaker-Out (`LOSO`) cross-validation
-(`0.0%` speaker overlap)** with MediaPipe `FaceLandmarker` detecting faces across
-all `48/48` video clips. Comparing `Arm B2` (audio-only `gemini-3.5-flash-lite`) against
-`Arm B3` (exact same `gemini-3.5-flash-lite` model + real 6-frame lower-face
-mouth-ROI strip + 30-FPS MediaPipe kinematics) isolates visual lip contribution:
-on `CREMA-D` everyday speech (`n=24`), visual lip cues raise `Recall@3` from
-`20.8%` to `29.2%` (`+8.4` percentage points) and `Negation Preservation` from
-`75.0%` (`6/8`) to `87.5%` (`7/8`). Across `8` `GRID` intra-viseme `/b, p, m/`
-bilabial controls, external 30-FPS lips cannot separate `/p/`, `/b/`, and `/m/`
-(`0.0%` `Recall@3`), and `Arm B4` (`gemini-decision-2` OOF gate) cuts
-`Unconfirmed Silent-Overwrite Rate` (`USOR`) from `87.5%` (`42/48` on
-`gemini-transcribe-1`) and `91.7%` (`44/48` on ungated AV) down to **`4.2%`
-(`2/48`, 95% Wilson CI `[1.1%, 14.0%]`)** at `8.3%` (`4/48`) auto-accept
-coverage. Full details appear in `eval/results/track_b_av_report.md`.
+evaluates `48` real RGB video utterances (`24` everyday sentences at `29.97` FPS
+from `CREMA-D` actors `1001..1004`, Cao et al. 2014, `ODbL v1.0`, plus `24`
+minimal-pair commands at `25` FPS from `GRID` speakers `s2..s5`, Cooke et al.
+2006, `CC BY 4.0`, Zenodo `3625687`) under deterministic speech-band room noise
+(`+0.5 dB` SNR, `1750 Hz` roll-off) using **8-fold Leave-One-Speaker-Out
+(`LOSO`) cross-validation (`0.0%` speaker overlap)** with MediaPipe
+`FaceLandmarker` detecting faces across all `48/48` video clips. `Arm B1` runs
+off-the-shelf zero-prompt `gemini-transcribe-1`, while `Arm B2` (audio-only) and
+`Arm B3` (audio + 6-frame lower-face mouth-ROI strip + 25-to-30-FPS MediaPipe
+kinematics) run on the **exact same** `gemini-3.5-flash-lite` model, JSON
+schema, and zero-corpus-word domain prompt (`test_b2_and_b3_prompts_contain_zero_cremad_target_words`):
 
-| Track-B experimental arm (`n=48`, 8-fold LOSO, `0.0%` speaker overlap) | Speaker-macro WER | Exact top-1 | Recall@3 | Negation preservation (`k/n`, 95% CI) | Auto-accept coverage | Unconfirmed silent-overwrite rate (`USOR`, 95% CI) | OOF ECE / Brier | Median `p50` latency |
+- **3-card recall vs Rank-1 WER trade-off:** Adding the 6-frame mouth strip and
+  kinematics directionally lifts overall `Recall@3` from `14.6%` (`7/48`) to
+  `20.8%` (`10/48`), driven by structured `GRID` minimal pairs (`1/24 = 4.2%`
+  to `5/24 = 20.8%`) and inter-viseme contrasts (`6/40 = 15.0%` to
+  `8/40 = 20.0%`, overlapping 95% Wilson CIs at `n=48`), while Rank-1
+  `Speaker-Macro WER` shifts from `0.4479` (`B2`) to `0.4861` (`B3`; `CREMA-D`
+  `0.5347 -> 0.5903`, `GRID` `0.3611 -> 0.3819`, and `0.3333 -> 0.3333` null
+  delta on `n=8` `/b, p, m/` intra-viseme bilabial controls). Negation and
+  stop-cue preservation (`don't` on `DFA`, `stop` on `WSI`) holds at `6/8`
+  (`75.0%`, `[40.9%, 92.9%]`).
+- **Selective confirmation gate (`Arm B4`):** Because static keyframes broaden
+  3-card candidate recall without eliminating Rank-1 errors (`93.8%` ungated
+  `USOR`), `Arm B4` (`gemini-decision-2` pure 8-fold LOSO OOF gate) reduces
+  `Unconfirmed Silent-Overwrite Rate` (`USOR`) from `87.5%` (`42/48` on `B1`)
+  and `93.8%` (`45/48` on `B3`) down to **`4.2%` (`2/48`, 95% Wilson CI
+  `[1.2%, 14.0%]`)** at `8.3%` (`4/48`) auto-accept coverage. Click-1 starter
+  captures are packaged deterministically from the exact `+0.5 dB / 1750 Hz`
+  Track-B artifacts by `eval/build_real_demo_assets.py`. Full details appear in
+  `eval/results/track_b_av_report.md`.
+
+| Track-B experimental arm (`n=48`, 8-fold LOSO, `0.0%` speaker overlap) | Speaker-macro WER | Exact top-1 | Recall@3 | Negation / stop preservation (`k/n`, 95% CI) | Auto-accept coverage | Unconfirmed silent-overwrite rate (`USOR`, 95% CI) | OOF ECE / Brier | Median `p50` latency |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **Arm B1:** Audio-only ASR top-1 (`gemini-transcribe-1`, `0` visual frames) | `0.6040` | `12.5%` | `16.7%` | `0.750` (`6/8`, `[0.409, 0.928]`) | `1.000` (`48/48`) | `0.8750` (`42/48`, `[0.753, 0.941]`) | `—` | `3,291 ms` |
-| **Arm B2:** Audio-only multimodal top-3 (`gemini-3.5-flash-lite`, `0` visual frames) | `0.5382` | `6.2%` | `12.5%` | `0.750` (`6/8`, `[0.409, 0.928]`) | `1.000` (`48/48`) | `0.9375` (`45/48`, `[0.832, 0.979]`) | `—` | `7,673 ms` |
-| **Arm B3:** Audio + real 6-frame mouth-ROI strip + 30-FPS kinematics (`gemini-3.5-flash-lite`) | `0.5868` | `8.3%` | `14.6%` | **`0.875` (`7/8`, `[0.529, 0.978]`)** | `1.000` (`48/48`) | `0.9167` (`44/48`, `[0.805, 0.967]`) | `—` | `8,048 ms` |
-| **Arm B4:** `Say It My Way` (`Arm B3` + `gemini-decision-2` 8-fold LOSO OOF gate) | `0.5868` | `8.3%` | `14.6%` | **`0.875` (`7/8`, `[0.529, 0.978]`)** | `0.083` (`4/48`) | **`0.0417` (`2/48`, `[0.011, 0.140]`)** | `0.3971` / `0.2587` | `9,474 ms` |
+| **Arm B1:** Audio-only ASR top-1 (`gemini-transcribe-1`, `0` visual frames) | `0.6042` | `12.5%` | `16.7%` | `0.750` (`6/8`, `[0.409, 0.929]`) | `1.000` (`48/48`) | `0.8750` (`42/48`, `[0.753, 0.941]`) | `—` | `3,291 ms` |
+| **Arm B2:** Audio-only multimodal top-3 (`gemini-3.5-flash-lite`, `0` visual frames) | `0.4479` | `8.3%` | `14.6%` | `0.750` (`6/8`, `[0.409, 0.929]`) | `1.000` (`48/48`) | `0.9167` (`44/48`, `[0.805, 0.967]`) | `—` | `7,522 ms` |
+| **Arm B3:** Audio + real 6-frame mouth-ROI strip + 25-30 FPS kinematics (`gemini-3.5-flash-lite`) | `0.4861` | `6.2%` | **`20.8%`** | `0.750` (`6/8`, `[0.409, 0.929]`) | `1.000` (`48/48`) | `0.9375` (`45/48`, `[0.832, 0.979]`) | `—` | `7,659 ms` |
+| **Arm B4:** `Say It My Way` (`Arm B3` + `gemini-decision-2` 8-fold LOSO OOF gate) | `0.4861` | `6.2%` | **`20.8%`** | `0.750` (`6/8`, `[0.409, 0.929]`) | `0.083` (`4/48`) | **`0.0417` (`2/48`, `[0.012, 0.140]`)** | `0.4600` / `0.2466` | `8,779 ms` |
 
 ### Track-A supplementary dysarthric audio benchmark (`TORGO`, `n=24`)
 

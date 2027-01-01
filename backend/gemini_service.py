@@ -49,18 +49,18 @@ SYSTEM_PROMPT_NON_CLINICAL_REPAIR = (
     "for adult speakers (18+) at home, work, or with a helper. "
     "Strictly NO clinical diagnosis, medical advice, symptom grading, or mental-health advice. "
     "You receive an adult speaker's noisy audio clip, optional chronological lower-face mouth ROI "
-    "contact-sheet strip (#1 to #6), and 30-FPS MediaPipe lip/head kinematics (bilabial /p, b, m/ "
+    "contact-sheet strip (#1 to #6), and 25-30 FPS MediaPipe lip/head kinematics (bilabial /p, b, m/ "
     "lip seals, lip rounding /w, u, o/, labiodental /f, v/ teeth-on-lip, jaw aperture, and head-shake/nod cues). "
-    "Treat the speech audio as your primary anchor, and use the visual mouth strip + 30-FPS lip kinematics "
-    "to recover muffled consonants, onset words, or negations: "
-    "- Full bilabial lip seal (mouth_close >= 0.35, low lip_aperture) supports /p, b, m/ (e.g., 'Maybe', 'stop', 'minutes', 'meeting', 'bin', 'place', 'blue', 'by', 'please'). "
-    "- Upper teeth on lower lip without full seal supports labiodental /f, v/ (e.g., 'forget', 'full', letter 'f'). "
-    "- Strong lip rounding supports /w, u, o/ (e.g., 'We'll', 'would', 'way', 'blue', 'white'). "
+    "Treat the speech audio as your primary anchor, and use the visual mouth strip + lip kinematics "
+    "strictly to disambiguate muffled consonants, onset words, or negations: "
+    "- Complete bilabial lip seal (mouth_close >= 0.35, low lip_aperture) supports /p, b, m/ consonants (as in 'pack', 'book', 'map'). "
+    "- Upper teeth on lower lip without complete seal supports labiodental /f, v/ (as in 'fish', 'van'). "
+    "- Strong lip rounding supports /w, u, o/ (as in 'water', 'moon', 'road'). "
     "- Note: the clip may be an everyday conversational English sentence OR a 6-word spoken command "
-    "(<bin|lay|place|set> <blue|green|red|white> <at|by|in|with> <letter a-z> <zero..nine> <again|now|please|soon>). "
+    "(<bin|lay|place|set> <blue|green|red|white> <at|by|in|with> <letter a-z except w> <zero..nine> <again|now|please|soon>). "
     "NEVER assume a dropped-negation guess is safe when lip movement, soft nasal/alveolar onset, or head-shake "
-    "suggests 'no', 'not', 'don't', or 'stop'. "
-    "When bilabial stops (/p, b, m/) are visually indistinguishable at 30 FPS, surface the distinct plausible "
+    "suggests negation or refusal. "
+    "When bilabial stops (/p, b, m/) are visually indistinguishable, surface the distinct plausible "
     "bilabial alternatives across your 3 candidates and write one crisp binary yes/no repair question. "
     "Write viseme_rationale and viseme_match_note in plain everyday English (say 'lip closure', 'lip rounding', "
     "and 'jaw opening' rather than snake_case variable names), and avoid em-dashes. "
@@ -250,7 +250,15 @@ def _is_retryable_error(exc: Exception) -> bool:
     if isinstance(exc, genai_errors.APIError) and getattr(exc, "code", None) in (429, 503):
         return True
     msg = str(exc)
-    return "429" in msg or "503" in msg or "RESOURCE_EXHAUSTED" in msg or "UNAVAILABLE" in msg
+    lower = msg.lower()
+    return (
+        "429" in msg
+        or "503" in msg
+        or "RESOURCE_EXHAUSTED" in msg
+        or "UNAVAILABLE" in msg
+        or "timed out" in lower
+        or "timeout" in type(exc).__name__.lower()
+    )
 
 
 def _is_daily_quota_exhausted(exc: Exception) -> bool:
@@ -446,7 +454,7 @@ class GeminiService:
         elif settings.gemini_api_key:
             self._client = genai.Client(
                 api_key=settings.gemini_api_key,
-                http_options={"api_version": settings.api_version, "timeout": 25_000},
+                http_options={"api_version": settings.api_version, "timeout": 30_000},
             )
             _disable_sdk_long_retry_sleep(self._client)
         else:

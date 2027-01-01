@@ -395,7 +395,7 @@ export function SandboxView({
             Honest articulatory limit: /p, b, m/ bilabial homophenes
           </p>
           <p className="type-sm prose-measure m-0" style={{ color: "var(--text-primary)" }}>
-            External 30-FPS lip landmarks see the exact same lip closure for /p/, /b/, and /m/
+            External 25-to-30-FPS lip landmarks see the exact same lip closure for /p/, /b/, and /m/
             (for example &ldquo;pin&rdquo;, &ldquo;bin&rdquo;, and &ldquo;min&rdquo;, or
             &ldquo;pat&rdquo;, &ldquo;bat&rdquo;, and &ldquo;mat&rdquo;). When our Rank-1 guess is
             ambiguous or wrong, the confirmation policy locks auto-voicing, opens the 1-turn yes or

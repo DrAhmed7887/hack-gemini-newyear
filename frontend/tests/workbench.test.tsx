@@ -185,7 +185,7 @@ describe("Say It My Way Workbench & Accessibility Suite", () => {
     render(<App />);
 
     const option1 = screen.getByRole("button", {
-      name: /Don't forget a jacket\./i,
+      name: /don't forget a jacket/i,
     });
     await user.click(option1);
 
@@ -243,7 +243,7 @@ describe("Say It My Way Workbench & Accessibility Suite", () => {
     expect(screen.queryByText(/Live Gemini API check completed/i)).not.toBeInTheDocument();
 
     await user.click(
-      screen.getByRole("button", { name: /Don't forget a jacket\./i })
+      screen.getByRole("button", { name: /don't forget a jacket/i })
     );
     await waitFor(() => {
       expect(
@@ -275,7 +275,7 @@ describe("Say It My Way Workbench & Accessibility Suite", () => {
 
     // Focus inside the confirmation deck -> pressing "1" DOES confirm Option 1
     const option1 = screen.getByRole("button", {
-      name: /Don't forget a jacket\./i,
+      name: /don't forget a jacket/i,
     });
     act(() => {
       option1.focus();
@@ -340,7 +340,7 @@ describe("Say It My Way Workbench & Accessibility Suite", () => {
       screen.getByText("Honest articulatory limit: /p, b, m/ bilabial homophenes")
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: /bin blue by m one please/i })
+      screen.getByRole("button", { name: /bin blue with m one soon/i })
     ).toBeInTheDocument();
     // P2 routing_action = binary_yes_no_first auto-opens the binary repair panel
     expect(screen.getByText("One-turn binary repair question")).toBeInTheDocument();
@@ -435,7 +435,7 @@ describe("Say It My Way Workbench & Accessibility Suite", () => {
 
     // Explicitly focus Option 2, then trigger 600 ms head-nod dwell -> confirms Option 2!
     const option2 = screen.getByRole("button", {
-      name: /Do forget a jacket\./i,
+      name: /don't forget a packet/i,
     });
     fireEvent.focus(option2);
     await user.click(screen.getByRole("button", { name: /Simulate head nod \(600 ms\)/i }));
