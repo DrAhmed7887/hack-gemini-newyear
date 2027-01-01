@@ -148,6 +148,7 @@ def _build_test_client(
     live_max_rpd: int = 18,
     static_dist_dir: Path | None = None,
     ip_rate_limiter: PerIPRateLimiter | None = None,
+    trust_proxy_headers: bool = False,
 ) -> tuple[TestClient, Settings, FakeGeminiClient | None]:
     settings = Settings(
         gemini_api_key=api_key,
@@ -155,6 +156,7 @@ def _build_test_client(
         confirmation_ttl_seconds=300,
         live_max_rpd=live_max_rpd,
         live_max_rpm=5,
+        trust_proxy_headers=trust_proxy_headers,
     )
     service = GeminiService(
         settings,
@@ -529,7 +531,11 @@ def test_per_ip_rate_limiting_returns_429_for_mutating_and_webrtc_endpoints() ->
     now = [100_000.0]
     limiter = PerIPRateLimiter(mutating_rpm=3, live_rpm=2, live_rpd=3, clock=lambda: now[0])
     fake = FakeGeminiClient()
-    client, settings, _ = _build_test_client(fake_gemini=fake, ip_rate_limiter=limiter)
+    client, settings, _ = _build_test_client(
+        fake_gemini=fake,
+        ip_rate_limiter=limiter,
+        trust_proxy_headers=True,
+    )
 
     signed_tok, _ = mint_candidate_set_token(
         secret=settings.confirmation_hmac_secret,
@@ -599,6 +605,56 @@ def test_per_ip_rate_limiting_returns_429_for_mutating_and_webrtc_endpoints() ->
         headers={"X-Forwarded-For": "203.0.113.99"},
     )
     assert r_429_mut.status_code == 429
+
+    # Spoofed rotating X-Forwarded-For CANNOT bypass rate limits (default trust_proxy_headers=False)
+    limiter_default = PerIPRateLimiter(mutating_rpm=3, live_rpm=2, live_rpd=2)
+    direct_client, _, _ = _build_test_client(
+        fake_gemini=fake,
+        ip_rate_limiter=limiter_default,
+        trust_proxy_headers=False,
+    )
+    sc_direct = direct_client.get("/api/scenarios").json()["scenarios"][0]["precomputed_analysis"]
+    cand_direct = sc_direct["candidates"][0]
+    statuses_default = [
+        direct_client.post(
+            "/api/confirm",
+            json={
+                "session_nonce": sc_direct["session_nonce"],
+                "candidate_id": cand_direct["id"],
+                "confirmed_text": cand_direct["text"],
+                "confirmation_method": "tap",
+                "candidate_set_token": sc_direct["candidate_set_token"],
+            },
+            headers={"X-Forwarded-For": f"198.51.100.{i}"},
+        ).status_code
+        for i in range(5)
+    ]
+    assert statuses_default == [200, 200, 200, 429, 429]
+
+    # Behind Cloud Run LB (trust_proxy_headers=True), client-prepended first XFF hop is ignored in favor of last hop
+    limiter_proxy = PerIPRateLimiter(mutating_rpm=3, live_rpm=2, live_rpd=2)
+    proxy_client, _, _ = _build_test_client(
+        fake_gemini=fake,
+        ip_rate_limiter=limiter_proxy,
+        trust_proxy_headers=True,
+    )
+    sc_proxy = proxy_client.get("/api/scenarios").json()["scenarios"][0]["precomputed_analysis"]
+    cand_proxy = sc_proxy["candidates"][0]
+    statuses_proxy = [
+        proxy_client.post(
+            "/api/confirm",
+            json={
+                "session_nonce": sc_proxy["session_nonce"],
+                "candidate_id": cand_proxy["id"],
+                "confirmed_text": cand_proxy["text"],
+                "confirmation_method": "tap",
+                "candidate_set_token": sc_proxy["candidate_set_token"],
+            },
+            headers={"X-Forwarded-For": f"198.51.100.{i}, 203.0.113.77"},
+        ).status_code
+        for i in range(5)
+    ]
+    assert statuses_proxy == [200, 200, 200, 429, 429]
 
 
 def test_body_size_middleware_returns_413_and_schema_enforces_field_caps() -> None:

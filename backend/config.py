@@ -106,6 +106,7 @@ class Settings:
     live_max_rpd: int = 18
     live_max_rpm: int = 5
     cors_allowed_origins: tuple[str, ...] = DEFAULT_CORS_ALLOWED_ORIGINS
+    trust_proxy_headers: bool = False
     api_version: str = API_VERSION
     store_policy: bool = STORE_POLICY
     port: int = 8000
@@ -164,5 +165,6 @@ def load_settings() -> Settings:
         live_max_rpd=int(os.environ.get("GEMINI_LIVE_MAX_RPD", "18")),
         live_max_rpm=int(os.environ.get("GEMINI_LIVE_MAX_RPM", "5")),
         cors_allowed_origins=parse_cors_origins(os.environ.get("CORS_ALLOWED_ORIGINS")),
+        trust_proxy_headers=os.environ.get("TRUST_PROXY_HEADERS", "0").strip() == "1",
         port=int(os.environ.get("PORT", "8000")),
     )

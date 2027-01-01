@@ -173,12 +173,14 @@ class PerIPRateLimiter:
             return True, None
 
 
-def _client_ip(request: Request) -> str:
-    forwarded = request.headers.get("x-forwarded-for", "").strip()
-    if forwarded:
-        first = forwarded.split(",", 1)[0].strip()
-        if first:
-            return first
+def _client_ip(request: Request, *, trust_proxy_headers: bool = False) -> str:
+    """Resolve client IP safely: ignore XFF by default; behind Cloud Run LB take the last hop."""
+    if trust_proxy_headers:
+        forwarded = request.headers.get("x-forwarded-for", "").strip()
+        if forwarded:
+            hops = [part.strip() for part in forwarded.split(",") if part.strip()]
+            if hops:
+                return hops[-1]
     if request.client and request.client.host:
         return request.client.host
     return "unknown"
@@ -222,7 +224,10 @@ def create_app(
     application.state.used_token_store = used_tokens
 
     def _enforce_mutating_rate_limit(request: Request) -> str:
-        ip = _client_ip(request)
+        ip = _client_ip(
+            request,
+            trust_proxy_headers=resolved_settings.trust_proxy_headers,
+        )
         allowed, reason = limiter.check_mutating(ip)
         if not allowed:
             raise HTTPException(status_code=429, detail=reason)

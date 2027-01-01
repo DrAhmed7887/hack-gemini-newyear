@@ -95,6 +95,12 @@ blocks disclosed as unverified speaker-disjoint), `eval/ag500_pos.py` is tested
 standalone on binary unit fixtures, and Arm 4 evaluates target-blind acoustic
 selective abstention using the exact production `DECISION_QUESTIONS` and pure
 out-of-fold (`OOF`) threshold fitting (`test_arm4_prediction_and_gate_are_invariant_to_reference_text`).
+Among Arm 4's `4` auto-accepted utterances (`16.7%` coverage), `2` had word
+errors (`2/4 = 50.0%` accepted-set error rate vs `12/24 = 50.0%` ungated),
+showing that on audio-only `TORGO` without visual lip video, the lower `USOR`
+(`0.6250 -> 0.0833`) comes from conservative abstention (`83.3%` routed to
+confirmation) and directly motivates our production rule (`auto_voice_allowed =
+False`) requiring speaker confirmation on every utterance.
 Zero `.wav` or `.pos` files are committed to Git. Full details appear in
 `eval/results/ablation_report.md`.
 

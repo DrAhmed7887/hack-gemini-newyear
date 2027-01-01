@@ -114,50 +114,56 @@ def test_ablation_report_markdown_has_honest_disclosures_and_citations() -> None
 
 
 def test_arm4_prediction_and_gate_are_invariant_to_reference_text() -> None:
-    """Canary test: changing held-out `reference` text must not alter Arm 4 inputs, risk, or action."""
-    wav_bytes = _make_wav_bytes()
-    cached_candidates = ["bat", "pat", "mat"]
-    cached_top1_conf = 0.62
-    cached_dec_result = {
-        "lip_audio_conflict": 0.48,
-        "negation_flip_risk": 0.12,
-        "routing_action": "confirm_3_cards",
-    }
+    """Canary test: calling real `score_arm4_record_blind` on two records differing ONLY in `reference` yields identical predictions, inputs, risk, and action."""
+    from eval.run_ablation import score_arm4_record_blind
 
-    def _run_pipeline_with_ref(ref_label: str) -> dict[str, object]:
-        # Reference label is intentionally ignored during feature extraction, Decision-2 input
-        # construction, risk scoring, and OOF threshold application.
-        _ = ref_label
-        cues = extract_acoustic_envelope_cues(wav_bytes)
-        dec_inputs = build_arm4_decision_inputs("AAAA", cached_candidates, cues)
-        risk = compute_arm4_risk_score(cached_dec_result, cached_top1_conf)
-        folds = [
-            {
-                "fold_index": 0,
-                "test_speaker": "S_TEST",
-                "train": [
-                    {"risk_score": 0.15, "is_error": 0},
-                    {"risk_score": 0.20, "is_error": 0},
-                    {"risk_score": 0.70, "is_error": 1},
-                ],
-                "test": [{"risk_score": risk, "is_error": 0}],
-            }
-        ]
-        cal = evaluate_oof_calibration(folds, target_max_usor=0.05)
-        tau = cal["fold_thresholds"][0]["fitted_tau"]
-        action = "accept" if risk < tau else "confirm"
+    wav_bytes = _make_wav_bytes()
+    captured_inputs: list[object] = []
+
+    def _fake_decision_eval(dec_inputs: list[dict[str, object]]) -> dict[str, object]:
+        captured_inputs.append(dec_inputs)
         return {
-            "cues": cues,
-            "dec_inputs": dec_inputs,
-            "candidates": list(cached_candidates),
-            "risk": risk,
-            "tau": tau,
-            "action": action,
+            "result": {
+                "lip_audio_conflict": 0.48,
+                "negation_flip_risk": 0.12,
+                "routing_action": "confirm_3_cards",
+            },
+            "latency_ms": 120,
         }
 
-    out_a = _run_pipeline_with_ref("bat")
-    out_b = _run_pipeline_with_ref("Don't move my chair")
-    assert out_a == out_b
+    base_rec = {
+        "utterance_id": "canary_1",
+        "speaker_id": "S_TEST",
+        "snr_db": 0.0,
+    }
+    rec_a = {**base_rec, "reference": "bat"}
+    rec_b = {**base_rec, "reference": "Don't move my chair"}
+
+    out_a = score_arm4_record_blind(
+        rec_a,
+        noisy_wav_bytes=wav_bytes,
+        noisy_wav_b64="AAAA",
+        arm3_candidates=["bat", "pat", "mat"],
+        arm3_top1_conf=0.62,
+        arm3_latency_ms=400,
+        decision_eval_fn=_fake_decision_eval,
+        oof_tau=0.45,
+    )
+    out_b = score_arm4_record_blind(
+        rec_b,
+        noisy_wav_bytes=wav_bytes,
+        noisy_wav_b64="AAAA",
+        arm3_candidates=["bat", "pat", "mat"],
+        arm3_top1_conf=0.62,
+        arm3_latency_ms=400,
+        decision_eval_fn=_fake_decision_eval,
+        oof_tau=0.45,
+    )
+
+    assert captured_inputs[0] == captured_inputs[1]
+    assert {k: v for k, v in out_a.items() if k != "reference"} == {
+        k: v for k, v in out_b.items() if k != "reference"
+    }
 
 
 def test_no_raw_wav_or_pos_files_outside_gitignored_cache() -> None:

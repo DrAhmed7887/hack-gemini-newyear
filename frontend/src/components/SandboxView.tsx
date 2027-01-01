@@ -201,13 +201,41 @@ export function SandboxView({
       setVoiceRes(null);
 
       try {
-        const confirmData = await confirmCandidate({
-          session_nonce: activeAnalysis.session_nonce,
-          candidate_id: candidate.id,
-          confirmed_text: candidate.text,
-          confirmation_method: method,
-          candidate_set_token: activeAnalysis.candidate_set_token ?? "",
-        });
+        let tokenToUse = activeAnalysis.candidate_set_token ?? "";
+        let confirmData;
+        try {
+          confirmData = await confirmCandidate({
+            session_nonce: activeAnalysis.session_nonce,
+            candidate_id: candidate.id,
+            confirmed_text: candidate.text,
+            confirmation_method: method,
+            candidate_set_token: tokenToUse,
+          });
+        } catch (firstErr) {
+          if (
+            activeAnalysis.source === "scripted_illustrative_trace" &&
+            firstErr instanceof Error &&
+            /expired/i.test(firstErr.message)
+          ) {
+            const refreshed = await fetchScenarios();
+            setScenarios(refreshed);
+            const match = refreshed.find((s) => s.id === activeScenario.id);
+            const freshToken = match?.precomputed_analysis.candidate_set_token ?? tokenToUse;
+            tokenToUse = freshToken;
+            setActiveAnalysis((prev) =>
+              prev ? { ...prev, candidate_set_token: freshToken } : prev
+            );
+            confirmData = await confirmCandidate({
+              session_nonce: activeAnalysis.session_nonce,
+              candidate_id: candidate.id,
+              confirmed_text: candidate.text,
+              confirmation_method: method,
+              candidate_set_token: freshToken,
+            });
+          } else {
+            throw firstErr;
+          }
+        }
 
         const voiced = await voiceConfirmed({
           session_nonce: activeAnalysis.session_nonce,
@@ -228,7 +256,7 @@ export function SandboxView({
         setIsConfirming(false);
       }
     },
-    [activeAnalysis, playBase64Wav]
+    [activeAnalysis, activeScenario.id, playBase64Wav]
   );
 
   const handleRepairAnswer = useCallback(

@@ -304,6 +304,44 @@ def compute_arm4_risk_score(decision_result: dict[str, Any], top1_conf: float) -
     return round(float(np.clip(raw_score, 0.0, 1.0)), 4)
 
 
+def score_arm4_record_blind(
+    rec: dict[str, Any],
+    *,
+    noisy_wav_bytes: bytes,
+    noisy_wav_b64: str,
+    arm3_candidates: list[str],
+    arm3_top1_conf: float,
+    arm3_latency_ms: int,
+    decision_eval_fn: Any,
+    oof_tau: float | None = None,
+) -> dict[str, Any]:
+    """Run Arm 4 per-record target-blind feature extraction, Decision-2 scoring, and OOF gating.
+
+    Notice this function NEVER reads `rec['reference']` when computing cues, decision inputs,
+    `risk_score`, or `action` (`accept` vs `confirm`).
+    """
+    cues = extract_acoustic_envelope_cues(noisy_wav_bytes)
+    dec_inputs = build_arm4_decision_inputs(noisy_wav_b64, arm3_candidates, cues)
+    d_entry = decision_eval_fn(dec_inputs)
+    d_res = d_entry["result"]
+    risk_score = compute_arm4_risk_score(d_res, arm3_top1_conf)
+    out: dict[str, Any] = {
+        **rec,
+        "hypothesis": arm3_candidates[0],
+        "candidates": list(arm3_candidates),
+        "top1_confidence": arm3_top1_conf,
+        "acoustic_envelope_cues": cues,
+        "decision_inputs": dec_inputs,
+        "decision_gate": d_res,
+        "risk_score": risk_score,
+        "latency_ms": arm3_latency_ms + int(d_entry["latency_ms"]),
+    }
+    if oof_tau is not None:
+        out["oof_tau"] = oof_tau
+        out["action"] = "accept" if risk_score < oof_tau else "confirm"
+    return out
+
+
 def fetch_stratified_torgo_slice(target_count: int = 24) -> list[dict[str, Any]]:
     """Fetch and cache a stratified 24-utterance audio slice from `abnerh/TORGO-database`."""
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
@@ -626,47 +664,43 @@ def run_4_arm_ablation() -> dict[str, Any]:
     def _run_arm4_one(idx_rec: tuple[int, dict[str, Any]]) -> dict[str, Any]:
         idx, rec = idx_rec
         utt_id = rec["utterance_id"]
-        wav_b64 = noisy_b64_map[utt_id]
-        acoustic_cues = acoustic_cues_map[utt_id]
+        noisy_bytes, wav_b64 = _noisy_wav_bytes_and_b64(
+            REPO_ROOT / rec["wav_cache_rel"], utt_id, rec["snr_db"]
+        )
         arm3_row = arm3_rows[idx]
         cands = list(arm3_row["candidates"])
         top1_conf = float(arm3_row["top1_confidence"])
 
         ck_d = f"arm4_prod_dec2_v2:{utt_id}:snr{rec['snr_db']}"
 
-        def _do_arm4_dec(
-            b64: str = wav_b64,
-            top_c: list[str] = cands,
-            cues: dict[str, Any] = acoustic_cues,
-        ) -> dict[str, Any]:
-            dec = get_client().decisions.create(
-                model="gemini-decision-2",
-                input=build_arm4_decision_inputs(b64, top_c, cues),
-                questions=DECISION_QUESTIONS,
-            )
-            ans = dec.answers
-            return {
-                "lip_audio_conflict": float(ans["lip_audio_conflict"].noul),
-                "negation_flip_risk": float(ans["negation_flip_risk"].noul),
-                "routing_action": str(ans["routing_action"].choice),
-            }
+        def _eval_dec(dec_inputs: list[dict[str, Any]]) -> dict[str, Any]:
+            def _do_arm4_dec() -> dict[str, Any]:
+                dec = get_client().decisions.create(
+                    model="gemini-decision-2",
+                    input=dec_inputs,
+                    questions=DECISION_QUESTIONS,
+                )
+                ans = dec.answers
+                return {
+                    "lip_audio_conflict": float(ans["lip_audio_conflict"].noul),
+                    "negation_flip_risk": float(ans["negation_flip_risk"].noul),
+                    "routing_action": str(ans["routing_action"].choice),
+                }
 
-        d_entry = cached_call(ck_d, "gemini-decision-2", _do_arm4_dec)
-        d_res = d_entry["result"]
-        risk_score = compute_arm4_risk_score(d_res, top1_conf)
-        is_err = 1 if normalize_text(cands[0]) != normalize_text(rec["reference"]) else 0
+            return cached_call(ck_d, "gemini-decision-2", _do_arm4_dec)
 
-        return {
-            **rec,
-            "hypothesis": cands[0],
-            "candidates": cands,
-            "top1_confidence": top1_conf,
-            "acoustic_envelope_cues": acoustic_cues,
-            "decision_gate": d_res,
-            "risk_score": risk_score,
-            "is_error": is_err,
-            "latency_ms": arm3_row["latency_ms"] + d_entry["latency_ms"],
-        }
+        scored = score_arm4_record_blind(
+            rec,
+            noisy_wav_bytes=noisy_bytes,
+            noisy_wav_b64=wav_b64,
+            arm3_candidates=cands,
+            arm3_top1_conf=top1_conf,
+            arm3_latency_ms=int(arm3_row["latency_ms"]),
+            decision_eval_fn=_eval_dec,
+        )
+        scored.pop("decision_inputs", None)
+        scored["is_error"] = 1 if normalize_text(cands[0]) != normalize_text(rec["reference"]) else 0
+        return scored
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         arm4_rows: list[dict[str, Any]] = list(pool.map(_run_arm4_one, enumerate(dataset)))
