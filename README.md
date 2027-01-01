@@ -73,6 +73,8 @@ CC BY 4.0; `TORGO`, Rudzicz et al. 2012) are disclosed in
 
 ## Architecture
 
+![Say It My Way Runtime Pipeline](docs/workflow.svg)
+
 ```mermaid
 flowchart LR
     U["Adult Speaker (18+)<br/>Push-to-Speak Consent"] --> C["Browser Capture<br/>16 kHz WAV + Camera"]

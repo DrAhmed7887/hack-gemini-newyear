@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" width="1600" height="900">
+  <defs>
+    <style>
+      .bg { fill: #F3F5F8; }
+      .panel { fill: #FFFFFF; stroke: #D0D8E5; stroke-width: 2; rx: 20; }
+      .box-blue { fill: #EFF6FF; stroke: #1D4ED8; stroke-width: 2.5; rx: 16; }
+      .box-amber { fill: #FFFBEB; stroke: #D97706; stroke-width: 2.5; rx: 16; }
+      .box-green { fill: #ECFDF5; stroke: #059669; stroke-width: 2.5; rx: 16; }
+      .box-slate { fill: #F8FAFC; stroke: #64748B; stroke-width: 2; rx: 16; }
+      .title { font-family: 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif; font-size: 40px; font-weight: 800; fill: #0B1320; }
+      .sub { font-family: 'Inter', system-ui, sans-serif; font-size: 22px; font-weight: 500; fill: #42526B; }
+      .h { font-family: 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif; font-size: 24px; font-weight: 700; fill: #0B1320; }
+      .b { font-family: 'Inter', system-ui, sans-serif; font-size: 19px; font-weight: 500; fill: #334155; }
+      .code { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 18px; font-weight: 600; fill: #1D4ED8; }
+      .code-green { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 18px; font-weight: 600; fill: #065F46; }
+      .code-amber { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 18px; font-weight: 600; fill: #B45309; }
+      .arrow { stroke: #475569; stroke-width: 3; fill: none; marker-end: url(#head); }
+    </style>
+    <marker id="head" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569" />
+    </marker>
+  </defs>
+
+  <rect class="bg" x="0" y="0" width="1600" height="900" />
+  <rect class="panel" x="40" y="36" width="1520" height="828" rx="24" />
+
+  <text class="title" x="88" y="106">Say It My Way — Runtime Gemini v1beta &amp; Speaker-Confirmation Pipeline</text>
+  <text class="sub" x="88" y="144">100% Free-Tier Gemini v1beta (store=False) · On-device MediaPipe WASM · Single-use HMAC-SHA256 voicing lock</text>
+
+  <!-- Step 1: Capture & Local WASM -->
+  <rect class="box-slate" x="88" y="196" width="320" height="260" rx="16" />
+  <text class="h" x="112" y="242">1. Browser Capture</text>
+  <text class="code" x="112" y="276">MediaPipe FaceLandmarker</text>
+  <text class="b" x="112" y="312">• 16 kHz mono PCM WAV</text>
+  <text class="b" x="112" y="344">• 25–60 FPS WASM lip seals</text>
+  <text class="b" x="112" y="376">• 6-frame mouth-ROI strip</text>
+  <text class="b" x="112" y="408">• Continuous video stays local</text>
+
+  <!-- Step 2: Parallel Multimodal & Decision Gate -->
+  <rect class="box-blue" x="468" y="196" width="356" height="260" rx="16" />
+  <text class="h" x="492" y="242">2. POST /api/analyze</text>
+  <text class="code" x="492" y="276">gemini-helium + decision-2</text>
+  <text class="b" x="492" y="312">• 3 JSON Schema candidates</text>
+  <text class="b" x="492" y="344">• 429/15s -> 3.5-flash-lite</text>
+  <text class="b" x="492" y="376">• 0-token noul conflict &amp; negation</text>
+  <text class="b" x="492" y="408">• Signed candidate_set_token</text>
+
+  <!-- Step 3: Speaker Confirmation Deck -->
+  <rect class="box-amber" x="884" y="196" width="324" height="260" rx="16" />
+  <text class="h" x="908" y="242">3. Speaker Agency Gate</text>
+  <text class="code-amber" x="908" y="276">auto_voice_allowed = False</text>
+  <text class="b" x="908" y="312">• Tap card or keys 1–3 / 0</text>
+  <text class="b" x="908" y="344">• Focus + 600 ms head-nod dwell</text>
+  <text class="b" x="908" y="376">• POST /api/confirm verifies set</text>
+  <text class="b" x="908" y="408">• Mints single-use jti HMAC</text>
+
+  <!-- Step 4: Confirmed Gemini TTS -->
+  <rect class="box-green" x="1264" y="196" width="248" height="260" rx="16" />
+  <text class="h" x="1286" y="242">4. Confirmed Voice</text>
+  <text class="code-green" x="1286" y="276">3.8-flash-lite-tts</text>
+  <text class="b" x="1286" y="312">• Verifies unused jti</text>
+  <text class="b" x="1286" y="344">• Replay/tamper -> 403</text>
+  <text class="b" x="1286" y="376">• Unmodified WAV bytes</text>
+  <text class="b" x="1286" y="408">• SynthID intact</text>
+
+  <!-- Bottom Branch: None of these 1-Turn Live Repair -->
+  <rect class="box-blue" x="468" y="532" width="740" height="176" rx="16" />
+  <text class="h" x="496" y="578">3b. “None of these” — 1-Turn Binary Live Voice Repair</text>
+  <text class="code" x="496" y="612">POST /api/live-session -> gemini-live-1 (WebRTC ephemeral auth_tokens)</text>
+  <text class="b" x="496" y="648">• Asks 1 yes/no question from verified candidate_set_token (fallback: POST /api/repair-turn)</text>
+  <text class="b" x="496" y="680">• Refined 3-card deck still requires explicit speaker confirmation before voicing</text>
+
+  <!-- Measured Outcome Bar -->
+  <rect class="box-green" x="88" y="744" width="1424" height="80" rx="14" />
+  <text class="h" x="116" y="793">8-Fold LOSO Real AV Benchmark (CREMA-D + GRID, n=48): USOR 87.5% → 4.2% · GRID Minimal-Pair Recall@3 4.2% → 20.8% · TORGO (n=24) USOR 62.5% → 8.3%</text>
+
+  <!-- Arrows -->
+  <line class="arrow" x1="408" y1="326" x2="462" y2="326" />
+  <line class="arrow" x1="824" y1="326" x2="878" y2="326" />
+  <line class="arrow" x1="1208" y1="326" x2="1258" y2="326" />
+  <path class="arrow" d="M 1046 456 L 1046 526" />
+  <path class="arrow" d="M 640 532 L 640 462" />
+</svg>
