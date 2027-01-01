@@ -78,10 +78,12 @@ Returns the 5 Click-1 Mute-Safe Sandbox scenarios (4 everyday adult 18+ disambig
           }
         ]
       },
-      "sample_audio_wav_b64": "<deterministic valid 16kHz mono PCM WAV base64>",
+      "sample_audio_wav_b64": "<real 16kHz mono PCM WAV base64>",
+      "mouth_strip_jpeg_b64": "<real privacy-cropped 6-frame mouth-ROI JPEG base64>",
+      "media_attribution": "Real RGB capture: CREMA-D (Cao et al., 2014, ODbL v1.0)",
       "precomputed_analysis": {
-        "session_nonce": "demo_chair_heel_negation",
-        "source": "cached_verified_trace",
+        "session_nonce": "demo_dont_forget_jacket_negation",
+        "source": "recorded_real_capture",
         "model_used": "gemini-helium",
         "decision_model_used": "gemini-decision-2",
         "candidates": [
@@ -146,11 +148,12 @@ Request JSON:
     "head_shake_detected": true,
     "head_nod_detected": false
   },
-  "audio_only_hint": "<optional naive hint or null>",
-  "scenario_id": "<optional scenario_id or null>"
+  "audio_only_hint": null,
+  "scenario_id": null,
+  "include_audio_baseline": true
 }
 ```
-Response `200 OK`: Same shape as `precomputed_analysis` above (with `"source": "live_gemini_api"` when live key executes, plus `"latency_ms": <int>`).
+Response `200 OK`: Same shape as `precomputed_analysis` above (with `"source": "live_gemini_api"` when live key executes, `"latency_ms": <int>`, and optional `"live_audio_baseline_transcript"` from `gemini-transcribe-1`).
 
 ### 2.4 `POST /api/confirm`
 Mints the cryptographic `HMAC-SHA256` speaker confirmation token when the speaker explicitly selects a candidate via tap, keyboard (`1`/`2`/`3`), or head-nod dwell (`600 ms`).

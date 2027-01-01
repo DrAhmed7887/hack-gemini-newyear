@@ -53,16 +53,17 @@ def test_benchmark_summary_json_matches_contract() -> None:
 
     assert "Rudzicz" in data["citation_torgo"]
     assert "Cao" in data["citation_cremad"]
+    assert "Cooke" in data["citation_grid"]
 
     proto = data["protocol"]
-    assert proto["speaker_id_verified_in_hf_mirror"] is False
-    assert proto["speaker_overlap_pct"] is None
-    assert proto["stratum_overlap_pct"] == 0.0
-    assert proto["mic_deduplicated"] is False
+    assert proto["speaker_id_verified"] is True
+    assert proto["speaker_overlap_pct"] == 0.0
+    assert proto["mic_deduplicated"] is True
     assert proto["out_of_fold_calibration"] is True
     assert proto["raw_patient_files_committed"] == 0
-    assert 24 <= proto["utterance_count"] <= 32
-    assert proto["speaker_count"] >= 6
+    assert proto["utterance_count"] == 48
+    assert proto["speaker_count"] == 8
+    assert proto["mean_mediapipe_face_detection_rate"] >= 0.99
 
     arms = data["arms"]
     assert len(arms) == 4
@@ -70,6 +71,7 @@ def test_benchmark_summary_json_matches_contract() -> None:
         "arm_id",
         "label",
         "speaker_macro_wer",
+        "exact_top1_rate",
         "recall_at_3",
         "negation_preservation_rate",
         "unconfirmed_silent_overwrite_rate",
@@ -92,12 +94,17 @@ def test_benchmark_summary_json_matches_contract() -> None:
         assert arm["latency_p95_ms"] >= arm["latency_p50_ms"]
 
     arm4 = arms[-1]
-    assert arm4["arm_id"] == "arm4_selective_abstention_gate"
+    assert arm4["arm_id"] == "arm_b4_full_say_it_my_way_gate"
     assert arm4["oof_ece"] is not None and 0.0 <= arm4["oof_ece"] <= 1.0
     assert arm4["oof_brier"] is not None and 0.0 <= arm4["oof_brier"] <= 1.0
-    # Arm 4's USOR and coverage must match pure out-of-fold calibration identically.
     assert arm4["unconfirmed_silent_overwrite_rate"] == data["oof_calibration"]["oof_usor"]
     assert arm4["auto_accept_coverage"] == data["oof_calibration"]["oof_auto_accept_coverage"]
+
+    # Also verify supplementary Track-A TORGO audio benchmark is preserved intact
+    track_a = data["supplementary_track_a_torgo"]
+    assert track_a is not None
+    assert track_a["protocol"]["speaker_id_verified_in_hf_mirror"] is False
+    assert track_a["protocol"]["utterance_count"] == 24
 
 
 def test_ablation_report_markdown_has_honest_disclosures_and_citations() -> None:
@@ -179,7 +186,7 @@ def test_no_raw_wav_or_pos_files_outside_gitignored_cache() -> None:
             continue
         if not path.is_file():
             continue
-        if path.suffix.lower() in {".wav", ".pos"}:
+        if path.suffix.lower() in {".wav", ".pos", ".flv", ".mpg"}:
             if not any(path.is_relative_to(pref) for pref in allowed_prefixes):
                 leaked.append(str(path.relative_to(REPO_ROOT)))
     assert leaked == [], f"Found raw .wav/.pos files outside gitignored cache: {leaked}"

@@ -139,16 +139,19 @@ export function SandboxView({
   const handleRunLiveGeminiCheck = async () => {
     if (!scenario) return;
     setIsLiveChecking(true);
-    setLiveCheckStatus("Sending 16 kHz WAV and 30-FPS kinematics to POST /api/analyze...");
+    setLiveCheckStatus(
+      "Sending real 16 kHz speech WAV, 6-frame mouth-ROI strip, and 30-FPS kinematics (zero hints) to POST /api/analyze..."
+    );
     setVoiceError(null);
     try {
       const liveResult = await analyzeUtterance({
         audio_wav_b64: scenario.sample_audio_wav_b64,
         audio_mime_type: "audio/wav",
-        mouth_strip_jpeg_b64: null,
+        mouth_strip_jpeg_b64: scenario.mouth_strip_jpeg_b64 ?? null,
         kinematics: scenario.kinematics,
-        audio_only_hint: scenario.audio_only_baseline.transcript,
-        scenario_id: scenario.id,
+        audio_only_hint: null,
+        scenario_id: null,
+        include_audio_baseline: true,
       });
       setActiveAnalysis(liveResult);
       setConfirmedCandidateId(null);
@@ -166,14 +169,16 @@ export function SandboxView({
         setLiveCheckStatus(
           `Offline deterministic fallback returned (no server Gemini API key configured)${latencySuffix}`
         );
+      } else if (liveResult.source === "recorded_real_capture") {
+        setLiveCheckStatus(`Recorded real capture loaded${latencySuffix}`);
       } else {
         setLiveCheckStatus(`Scripted illustrative trace loaded${latencySuffix}`);
       }
     } catch (err) {
       setLiveCheckStatus(
         err instanceof Error
-          ? `Live API unavailable: ${err.message}. Showing scripted illustrative trace.`
-          : "Live API unavailable. Showing scripted illustrative trace."
+          ? `Live API unavailable: ${err.message}. Showing preloaded capture.`
+          : "Live API unavailable. Showing preloaded capture."
       );
     } finally {
       setIsLiveChecking(false);
@@ -214,7 +219,8 @@ export function SandboxView({
           });
         } catch (firstErr) {
           if (
-            activeAnalysis.source === "scripted_illustrative_trace" &&
+            (activeAnalysis.source === "scripted_illustrative_trace" ||
+              activeAnalysis.source === "recorded_real_capture") &&
             firstErr instanceof Error &&
             /expired/i.test(firstErr.message)
           ) {
@@ -368,7 +374,7 @@ export function SandboxView({
         </div>
         <p className="type-sm m-0" style={{ color: "var(--text-muted)" }}>
           {scenario.context_note}
-          {!fromBackend ? " (Scripted illustrative fixture)" : ""}
+          {scenario.media_attribution ? ` · ${scenario.media_attribution}` : ""}
         </p>
       </div>
 
@@ -389,10 +395,11 @@ export function SandboxView({
             Honest articulatory limit: /p, b, m/ bilabial homophenes
           </p>
           <p className="type-sm prose-measure m-0" style={{ color: "var(--text-primary)" }}>
-            External 30-FPS lip landmarks see the exact same lip closure for &ldquo;pat&rdquo;,
-            &ldquo;bat&rdquo;, and &ldquo;mat&rdquo;. Our Rank-1 guess was wrong, so the
-            confirmation policy opened the 1-turn yes or no repair prompt and kept the
-            speaker&apos;s intended phrase in the deck.
+            External 30-FPS lip landmarks see the exact same lip closure for /p/, /b/, and /m/
+            (for example &ldquo;pin&rdquo;, &ldquo;bin&rdquo;, and &ldquo;min&rdquo;, or
+            &ldquo;pat&rdquo;, &ldquo;bat&rdquo;, and &ldquo;mat&rdquo;). When our Rank-1 guess is
+            ambiguous or wrong, the confirmation policy locks auto-voicing, opens the 1-turn yes or
+            no repair prompt, and keeps the speaker&apos;s intended phrase in the deck.
           </p>
         </div>
       )}
@@ -447,11 +454,19 @@ export function SandboxView({
                 className="type-heading m-0 break-words"
                 style={{ color: "var(--state-overwrite-text)" }}
               >
-                “{scenario.audio_only_baseline.transcript}”
+                “
+                {activeAnalysis.live_audio_baseline_transcript ||
+                  scenario.audio_only_baseline.transcript}
+                ”
               </p>
               <p className="type-sm m-0" style={{ color: "var(--text-primary)" }}>
                 Speaker meant: “{scenario.intended_meaning}”
               </p>
+              {activeAnalysis.live_audio_baseline_transcript && (
+                <p className="type-sm m-0" style={{ color: "var(--text-muted)" }}>
+                  Live audio-only transcript returned by gemini-transcribe-1 (0 visual frames)
+                </p>
+              )}
             </div>
           </div>
 
@@ -526,6 +541,24 @@ export function SandboxView({
               >
                 {liveCheckStatus}
               </p>
+            )}
+
+            {scenario.mouth_strip_jpeg_b64 && (
+              <figure className="m-0 space-y-1.5">
+                <img
+                  src={`data:image/jpeg;base64,${scenario.mouth_strip_jpeg_b64}`}
+                  alt={`Chronological 6-frame lower-face mouth ROI strip for ${scenario.title}`}
+                  className="w-full rounded-lg block"
+                  style={{
+                    border: "1px solid var(--border-hairline)",
+                    backgroundColor: "var(--bg-subtle)",
+                  }}
+                />
+                <figcaption className="type-sm" style={{ color: "var(--text-muted)" }}>
+                  Real 6-frame lower-face mouth strip (privacy-cropped below nose tip, active
+                  speech window)
+                </figcaption>
+              </figure>
             )}
 
             <LipKinematicsCanvas

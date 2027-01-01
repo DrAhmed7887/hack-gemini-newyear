@@ -350,17 +350,17 @@ export function LipKinematicsCanvas({
             style={{ color: "var(--text-muted)" }}
           >
             <span>
-              <strong style={{ color: "var(--accent-primary)" }}>mouthClose:</strong>{" "}
+              <strong style={{ color: "var(--accent-primary)" }}>Lip closure:</strong>{" "}
               <span ref={mouthCloseRef}>
                 {initialFrame.mouth_close.toFixed(2)} (peak {kinematics.mouth_close_peak.toFixed(2)})
               </span>
             </span>
             <span>
-              <strong style={{ color: "var(--state-gate-text)" }}>mouthPucker:</strong>{" "}
+              <strong style={{ color: "var(--state-gate-text)" }}>Lip rounding:</strong>{" "}
               <span ref={mouthPuckerRef}>{initialFrame.mouth_pucker.toFixed(2)}</span>
             </span>
             <span>
-              <strong style={{ color: "var(--state-overwrite-text)" }}>headYaw:</strong>{" "}
+              <strong style={{ color: "var(--state-overwrite-text)" }}>Head turn:</strong>{" "}
               <span ref={headYawRef}>{initialFrame.head_yaw_deg.toFixed(1)} deg</span>
             </span>
           </div>

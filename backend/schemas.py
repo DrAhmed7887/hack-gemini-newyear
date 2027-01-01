@@ -14,6 +14,7 @@ RoutingChoice = Literal[
     "binary_yes_no_first",
 ]
 AnalysisSource = Literal[
+    "recorded_real_capture",
     "scripted_illustrative_trace",
     "live_gemini_api",
     "deterministic_fallback",
@@ -108,6 +109,7 @@ class AnalysisResult(BaseModel):
     decision_gate: DecisionGateResult
     candidate_set_token: str = ""
     latency_ms: int | None = Field(default=None, ge=0)
+    live_audio_baseline_transcript: str | None = None
 
 
 class AudioOnlyBaseline(BaseModel):
@@ -128,6 +130,8 @@ class ScenarioItem(BaseModel):
     bilabial_window_ms: tuple[int, int]
     kinematics: KinematicsPayload
     sample_audio_wav_b64: str
+    mouth_strip_jpeg_b64: str | None = None
+    media_attribution: str = ""
     precomputed_analysis: AnalysisResult
 
 
@@ -145,11 +149,15 @@ class AnalyzeRequest(BaseModel):
     mouth_strip_jpeg_b64: str | None = Field(
         default=None,
         max_length=400_000,
-        description="Optional base64 image/jpeg 3-keyframe mouth ROI strip (<= 400k chars).",
+        description="Optional base64 image/jpeg 6-keyframe mouth ROI strip (<= 400k chars).",
     )
     kinematics: KinematicsPayload = Field(default_factory=KinematicsPayload)
     audio_only_hint: str | None = Field(default=None, max_length=300)
     scenario_id: str | None = Field(default=None, max_length=128)
+    include_audio_baseline: bool = Field(
+        default=False,
+        description="When true, also run live gemini-transcribe-1 on audio_wav_b64 alone for side-by-side comparison.",
+    )
 
 
 class ConfirmRequest(BaseModel):

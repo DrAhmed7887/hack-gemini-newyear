@@ -43,12 +43,14 @@ function mediapipeWasmPlugin(): Plugin {
 export default defineConfig({
   plugins: [react(), tailwindcss(), mediapipeWasmPlugin()],
   build: {
+    chunkSizeWarningLimit: 900,
     rollupOptions: {
       output: {
-        manualChunks: {
-          "vendor-react": ["react", "react-dom"],
-          "vendor-genai": ["@google/genai"],
-          "vendor-mediapipe": ["@mediapipe/tasks-vision"],
+        manualChunks(id) {
+          if (id.includes("realDemoScenarios.json")) return "demo-scenarios";
+          if (id.includes("node_modules/@google/genai")) return "vendor-genai";
+          if (id.includes("node_modules/@mediapipe/tasks-vision")) return "vendor-mediapipe";
+          if (id.includes("node_modules/react")) return "vendor-react";
         },
       },
     },

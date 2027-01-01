@@ -89,7 +89,7 @@ export function VoicingBar({
                 </p>
                 <p className="type-sm m-0" style={{ color: "var(--text-muted)" }}>
                   Tap a candidate card, or focus inside the confirmation deck and press keys 1 to
-                  3 to mint a single-use confirmation token.
+                  3 to unlock speech synthesis.
                 </p>
               </>
             )}

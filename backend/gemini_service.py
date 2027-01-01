@@ -48,15 +48,23 @@ SYSTEM_PROMPT_NON_CLINICAL_REPAIR = (
     "You are Say It My Way, an everyday communication-clarity and speech-repair assistant "
     "for adult speakers (18+) at home, work, or with a helper. "
     "Strictly NO clinical diagnosis, medical advice, symptom grading, or mental-health advice. "
-    "You receive an adult speaker's audio clip, optional 3-keyframe mouth ROI image strip, "
-    "and 30-FPS MediaPipe lip/head kinematics (bilabial /p, b, m/ seals, lip rounding /w, u, o/, "
-    "jaw aperture, and head-shake/nod cues). "
-    "NEVER assume the audio-only guess is right when lip kinematics or head-shake disagree. "
-    "Always preserve negation cues ('no', 'not', 'don't', 'stop') when head_shake_detected is true "
-    "or when acoustics and lip movement conflict. "
-    "When bilabial stops (/p, b, m/) are visually ambiguous, surface distinct plausible alternatives "
-    "and write one crisp binary yes/no repair question. "
-    "Return valid JSON strictly matching the requested schema with exactly 3 ranked everyday candidates."
+    "You receive an adult speaker's noisy audio clip, optional chronological lower-face mouth ROI "
+    "contact-sheet strip (#1 to #6), and 30-FPS MediaPipe lip/head kinematics (bilabial /p, b, m/ "
+    "lip seals, lip rounding /w, u, o/, labiodental /f, v/ teeth-on-lip, jaw aperture, and head-shake/nod cues). "
+    "Treat the speech audio as your primary anchor, and use the visual mouth strip + 30-FPS lip kinematics "
+    "to recover muffled consonants, onset words, or negations: "
+    "- Full bilabial lip seal (mouth_close >= 0.35, low lip_aperture) supports /p, b, m/ (e.g., 'Maybe', 'stop', 'minutes', 'meeting', 'bin', 'place', 'blue', 'by', 'please'). "
+    "- Upper teeth on lower lip without full seal supports labiodental /f, v/ (e.g., 'forget', 'full', letter 'f'). "
+    "- Strong lip rounding supports /w, u, o/ (e.g., 'We'll', 'would', 'way', 'blue', 'white'). "
+    "- Note: the clip may be an everyday conversational English sentence OR a 6-word spoken command "
+    "(<bin|lay|place|set> <blue|green|red|white> <at|by|in|with> <letter a-z> <zero..nine> <again|now|please|soon>). "
+    "NEVER assume a dropped-negation guess is safe when lip movement, soft nasal/alveolar onset, or head-shake "
+    "suggests 'no', 'not', 'don't', or 'stop'. "
+    "When bilabial stops (/p, b, m/) are visually indistinguishable at 30 FPS, surface the distinct plausible "
+    "bilabial alternatives across your 3 candidates and write one crisp binary yes/no repair question. "
+    "Write viseme_rationale and viseme_match_note in plain everyday English (say 'lip closure', 'lip rounding', "
+    "and 'jaw opening' rather than snake_case variable names), and avoid em-dashes. "
+    "Return valid JSON strictly matching the requested schema with exactly 3 ranked candidates."
 )
 
 SYSTEM_PROMPT_REPAIR_TURN = (
@@ -438,7 +446,7 @@ class GeminiService:
         elif settings.gemini_api_key:
             self._client = genai.Client(
                 api_key=settings.gemini_api_key,
-                http_options={"api_version": settings.api_version},
+                http_options={"api_version": settings.api_version, "timeout": 25_000},
             )
             _disable_sdk_long_retry_sleep(self._client)
         else:
@@ -635,6 +643,7 @@ class GeminiService:
             ),
             candidate_set_token=cand_token,
             latency_ms=elapsed_ms,
+            live_audio_baseline_transcript=None,
         )
 
     def analyze(self, req: AnalyzeRequest) -> AnalysisResult:
@@ -649,6 +658,28 @@ class GeminiService:
         if self._client is None:
             elapsed_ms = int((time.monotonic() - t0) * 1000)
             return self._deterministic_analyze_fallback(req, session_nonce, elapsed_ms)
+
+        # Optional 0. Live audio-only baseline check via gemini-transcribe-1 (zero visual inputs)
+        live_audio_baseline_transcript: str | None = None
+        if req.include_audio_baseline and req.audio_wav_b64:
+            try:
+                asr_ix = self._with_retry(
+                    lambda: self._client.interactions.create(
+                        model="gemini-transcribe-1",
+                        store=False,
+                        input=[
+                            {
+                                "type": "audio",
+                                "data": req.audio_wav_b64,
+                                "mime_type": req.audio_mime_type,
+                            }
+                        ],
+                    ),
+                    max_retries=2,
+                )
+                live_audio_baseline_transcript = _extract_interaction_text(asr_ix).strip()
+            except Exception:
+                live_audio_baseline_transcript = None
 
         # 1. Multimodal candidates via gemini-helium (`store=False`, structured JSON)
         helium_input: list[dict[str, Any]] = []
@@ -724,16 +755,26 @@ class GeminiService:
                     "mime_type": req.audio_mime_type,
                 }
             )
+        if req.mouth_strip_jpeg_b64:
+            decision_input.append(
+                {
+                    "type": "image",
+                    "data": req.mouth_strip_jpeg_b64,
+                    "mime_type": "image/jpeg",
+                }
+            )
+        decision_context: dict[str, Any] = {
+            "top_candidates": [c.text for c in candidates],
+            "lip_kinematics": kinematic_summary,
+        }
+        if live_audio_baseline_transcript is not None:
+            decision_context["live_audio_only_baseline"] = live_audio_baseline_transcript
+        elif req.audio_only_hint:
+            decision_context["audio_only_hint"] = req.audio_only_hint
         decision_input.append(
             {
                 "type": "text",
-                "text": json.dumps(
-                    {
-                        "top_candidates": [c.text for c in candidates],
-                        "audio_only_hint": req.audio_only_hint,
-                        "lip_kinematics": kinematic_summary,
-                    }
-                ),
+                "text": json.dumps(decision_context),
             }
         )
 
@@ -793,6 +834,7 @@ class GeminiService:
             ),
             candidate_set_token=cand_token,
             latency_ms=elapsed_ms,
+            live_audio_baseline_transcript=live_audio_baseline_transcript,
         )
 
     def synthesize_confirmed_voice(self, req: VoiceConfirmedRequest) -> VoiceConfirmedResponse:

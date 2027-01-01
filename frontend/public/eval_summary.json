@@ -1,376 +1,729 @@
 {
-  "generated_at": "2027-01-01T00:22:53.955111+00:00",
+  "generated_at": "2027-01-01T09:30:37.855469+00:00",
+  "citation_cremad": "Cao, H., Cooper, D. G., Keutmann, M. K., Gur, R. C., Nenkova, A., & Verma, R. (2014). CREMA-D: Crowd-sourced Emotional Multimodal Actors Dataset. IEEE Transactions on Affective Computing, 5(4), 377-390. License: ODbL v1.0 / DbCL v1.0.",
+  "citation_grid": "Cooke, M., Barker, J., Cunningham, S., & Shao, X. (2006). An audio-visual corpus for speech perception and automatic speech recognition. The Journal of the Acoustical Society of America, 120(5), 2421-2424. Zenodo Record 3625687. License: CC BY 4.0.",
   "citation_torgo": "Rudzicz, F., Namasivayam, A. K., & Wolff, T. (2012). The TORGO database of acoustic and articulatory speech from speakers with dysarthria. Language Resources and Evaluation, 46(4), 523-541.",
-  "citation_cremad": "Cao, H., Cooper, D. G., Keutmann, M. K., Gur, R. C., Nenkova, A., & Verma, R. (2014). CREMA-D: Crowd-sourced Emotional Multimodal Actors Dataset (ODbL v1.0).",
   "protocol": {
-    "dataset_source": "abnerh/TORGO-database (Hugging Face Datasets Server API)",
-    "validation_scheme": "9-Block Severity-by-Gender Stratified Cross-Validation (abnerh/TORGO-database HF mirror omits raw F01..M05 speaker IDs and .pos files; distinct (speech_status, severity, gender) strata are disjoint, while the two severe-male offset blocks are disclosed as unverified speaker-disjoint)",
-    "speaker_id_verified_in_hf_mirror": false,
-    "speaker_overlap_pct": null,
-    "stratum_overlap_pct": 0.0,
-    "mic_deduplicated": false,
-    "mic_deduplication_note": "HF abnerh/TORGO-database mirror omits original micType labels; rows were sampled with distinct normalized prompts per offset block.",
+    "dataset_source": "Real RGB Audio-Visual Corpora: CREMA-D (ODbL v1.0, actors 1001-1004) + GRID (CC BY 4.0, Zenodo 3625687, speakers s2-s5)",
+    "validation_scheme": "8-Fold Leave-One-Speaker-Out (LOSO) Cross-Validation across 8 verified disjoint speaker IDs (0.0% speaker overlap)",
+    "speaker_id_verified": true,
+    "speaker_overlap_pct": 0.0,
+    "mic_deduplicated": true,
     "out_of_fold_calibration": true,
-    "decision_questions_source": "backend.gemini_service.DECISION_QUESTIONS (exact production schema)",
+    "decision_questions_source": "backend.gemini_service.DECISION_QUESTIONS (exact production schema over audio + mouth-ROI JPEG + 30-FPS kinematics)",
     "raw_patient_files_committed": 0,
-    "utterance_count": 24,
-    "dysarthria_utterance_count": 18,
-    "control_utterance_count": 6,
-    "negation_utterance_count": 9,
-    "prompt_overlap_across_folds_count": 10,
-    "speaker_count": 9,
-    "snr_db": 0.0,
-    "lip_kinematics_source": "None (abnerh/TORGO-database HF mirror is audio-only; Arm 4 evaluates target-blind acoustic envelope cues + gemini-decision-2 selective abstention)",
-    "free_tier_quota_note": "Free-Tier gemini-helium enforces a 20 RPD cap (reached during Arm 2/3 probing); Arms 3 & 4 were executed uniformly on Free-Tier gemini-3.5-flash-lite + gemini-decision-2.",
+    "utterance_count": 48,
+    "cremad_utterance_count": 24,
+    "grid_utterance_count": 24,
+    "negation_utterance_count": 8,
+    "intra_viseme_pbm_control_count": 8,
+    "prompt_overlap_across_folds_count": 24,
+    "grid_prompt_overlap_across_speakers_count": 0,
+    "speaker_count": 8,
+    "snr_db": 0.5,
+    "lpf_cutoff_hz": 1750.0,
+    "mean_mediapipe_face_detection_rate": 1.0,
+    "lip_kinematics_source": "Real 30-FPS MediaPipe FaceLandmarker + privacy-safe 6-frame active-speech mouth-only ROI contact sheet JPEG (816x144)",
     "live_api_calls_this_run": {
-      "gemini-transcribe-1": 0,
-      "gemini-helium": 0,
-      "gemini-3.5-flash-lite": 0,
-      "gemini-decision-2": 24
+      "gemini-transcribe-1": 48,
+      "gemini-3.5-flash-lite": 96,
+      "gemini-decision-2": 48
     },
-    "total_cached_api_entries": 131
+    "total_cached_api_entries": 192
   },
   "arms": [
     {
-      "arm_id": "arm1_asr_top1",
-      "label": "Arm 1: Audio-only ASR top-1 baseline (gemini-transcribe-1)",
-      "speaker_macro_wer": 0.5149,
-      "recall_at_3": 0.375,
-      "negation_preservation_rate": 0.8889,
-      "negation_k_n": "8/9",
+      "arm_id": "arm_b1_asr_top1",
+      "label": "Arm B1: Audio-only ASR top-1 baseline (gemini-transcribe-1, 0 visual frames)",
+      "speaker_macro_wer": 0.6042,
+      "exact_top1_rate": 0.125,
+      "recall_at_3": 0.1667,
+      "negation_preservation_rate": 0.75,
+      "negation_k_n": "6/8",
       "negation_ci_95": [
-        0.565,
-        0.9801
+        0.4093,
+        0.9285
       ],
-      "unconfirmed_silent_overwrite_rate": 0.625,
-      "usor_k_n": "15/24",
+      "unconfirmed_silent_overwrite_rate": 0.875,
+      "usor_k_n": "42/48",
       "usor_ci_95": [
-        0.4271,
-        0.7884
+        0.753,
+        0.9414
       ],
       "auto_accept_coverage": 1.0,
-      "auto_accept_k_n": "24/24",
+      "auto_accept_k_n": "48/48",
       "oof_ece": null,
       "oof_brier": null,
-      "latency_p50_ms": 498,
-      "latency_p95_ms": 612
+      "latency_p50_ms": 3291,
+      "latency_p95_ms": 7989
     },
     {
-      "arm_id": "arm2_text_repair",
-      "label": "Arm 2: ASR top-1 -> text-only repair (gemini-helium)",
-      "speaker_macro_wer": 0.4655,
-      "recall_at_3": 0.5417,
-      "negation_preservation_rate": 0.8889,
-      "negation_k_n": "8/9",
+      "arm_id": "arm_b2_audio_top3",
+      "label": "Arm B2: Audio-only multimodal top-3 (gemini-3.5-flash-lite, 0 visual frames)",
+      "speaker_macro_wer": 0.5382,
+      "exact_top1_rate": 0.0625,
+      "recall_at_3": 0.125,
+      "negation_preservation_rate": 0.75,
+      "negation_k_n": "6/8",
       "negation_ci_95": [
-        0.565,
-        0.9801
+        0.4093,
+        0.9285
       ],
-      "unconfirmed_silent_overwrite_rate": 0.5417,
-      "usor_k_n": "13/24",
+      "unconfirmed_silent_overwrite_rate": 0.9375,
+      "usor_k_n": "45/48",
       "usor_ci_95": [
-        0.3507,
-        0.7211
+        0.8316,
+        0.9785
       ],
       "auto_accept_coverage": 1.0,
-      "auto_accept_k_n": "24/24",
+      "auto_accept_k_n": "48/48",
       "oof_ece": null,
       "oof_brier": null,
-      "latency_p50_ms": 3352,
-      "latency_p95_ms": 5330
+      "latency_p50_ms": 7673,
+      "latency_p95_ms": 19478
     },
     {
-      "arm_id": "arm3_audio_top3",
-      "label": "Arm 3: Raw audio -> multimodal top-3 (gemini-3.5-flash-lite)",
-      "speaker_macro_wer": 0.4502,
-      "recall_at_3": 0.5417,
-      "negation_preservation_rate": 0.8889,
-      "negation_k_n": "8/9",
+      "arm_id": "arm_b3_audiovisual_top3",
+      "label": "Arm B3: Audio + real 6-frame mouth-ROI strip + 30-FPS MediaPipe kinematics (gemini-3.5-flash-lite)",
+      "speaker_macro_wer": 0.5868,
+      "exact_top1_rate": 0.0833,
+      "recall_at_3": 0.1458,
+      "negation_preservation_rate": 0.875,
+      "negation_k_n": "7/8",
       "negation_ci_95": [
-        0.565,
-        0.9801
+        0.5291,
+        0.9776
       ],
-      "unconfirmed_silent_overwrite_rate": 0.5,
-      "usor_k_n": "12/24",
+      "unconfirmed_silent_overwrite_rate": 0.9167,
+      "usor_k_n": "44/48",
       "usor_ci_95": [
-        0.3143,
-        0.6857
+        0.8045,
+        0.9671
       ],
       "auto_accept_coverage": 1.0,
-      "auto_accept_k_n": "24/24",
+      "auto_accept_k_n": "48/48",
       "oof_ece": null,
       "oof_brier": null,
-      "latency_p50_ms": 1629,
-      "latency_p95_ms": 50835
+      "latency_p50_ms": 8048,
+      "latency_p95_ms": 19848
     },
     {
-      "arm_id": "arm4_selective_abstention_gate",
-      "label": "Arm 4: Target-blind selective abstention gate (Arm 3 audio + acoustic cues -> gemini-decision-2 OOF gate)",
-      "speaker_macro_wer": 0.4502,
-      "recall_at_3": 0.5417,
-      "negation_preservation_rate": 0.8889,
-      "negation_k_n": "8/9",
+      "arm_id": "arm_b4_full_say_it_my_way_gate",
+      "label": "Arm B4: Say It My Way (Arm B3 audio-visual + gemini-decision-2 8-fold LOSO OOF gate)",
+      "speaker_macro_wer": 0.5868,
+      "exact_top1_rate": 0.0833,
+      "recall_at_3": 0.1458,
+      "negation_preservation_rate": 0.875,
+      "negation_k_n": "7/8",
       "negation_ci_95": [
-        0.565,
-        0.9801
+        0.5291,
+        0.9776
       ],
-      "unconfirmed_silent_overwrite_rate": 0.0833,
-      "usor_k_n": "2/24",
+      "unconfirmed_silent_overwrite_rate": 0.0417,
+      "usor_k_n": "2/48",
       "usor_ci_95": [
-        0.0232,
-        0.2585
+        0.0115,
+        0.1398
       ],
-      "auto_accept_coverage": 0.1667,
-      "auto_accept_k_n": "4/24",
-      "oof_ece": 0.1875,
-      "oof_brier": 0.2663,
-      "latency_p50_ms": 1981,
-      "latency_p95_ms": 51329
+      "auto_accept_coverage": 0.0833,
+      "auto_accept_k_n": "4/48",
+      "oof_ece": 0.3965,
+      "oof_brier": 0.2127,
+      "latency_p50_ms": 9474,
+      "latency_p95_ms": 66145
     }
   ],
+  "contrast_breakdown": {
+    "cremad_everyday_sentences": {
+      "n": 24,
+      "b2_audio_wer": 0.5069,
+      "b3_audiovisual_wer": 0.5139,
+      "wer_delta_b3_minus_b2": 0.0069,
+      "b2_audio_recall_at_3": 0.2083,
+      "b3_audiovisual_recall_at_3": 0.2917
+    },
+    "grid_structured_commands": {
+      "n": 24,
+      "b2_audio_wer": 0.5694,
+      "b3_audiovisual_wer": 0.6597,
+      "wer_delta_b3_minus_b2": 0.0903,
+      "b2_audio_recall_at_3": 0.0417,
+      "b3_audiovisual_recall_at_3": 0.0
+    },
+    "inter_viseme_contrasts": {
+      "n": 40,
+      "b2_audio_wer": 0.5243,
+      "b3_audiovisual_wer": 0.5642,
+      "wer_delta_b3_minus_b2": 0.0399,
+      "b2_audio_recall_at_3": 0.15,
+      "b3_audiovisual_recall_at_3": 0.175
+    },
+    "intra_viseme_pbm_honesty_controls": {
+      "n": 8,
+      "b2_audio_wer": 0.625,
+      "b3_audiovisual_wer": 0.75,
+      "wer_delta_b3_minus_b2": 0.125,
+      "b2_audio_recall_at_3": 0.0,
+      "b3_audiovisual_recall_at_3": 0.0
+    }
+  },
   "oof_calibration": {
-    "oof_ece": 0.1875,
-    "oof_brier": 0.2663,
-    "oof_usor": 0.0833,
+    "oof_ece": 0.3965,
+    "oof_brier": 0.2127,
+    "oof_usor": 0.0417,
     "oof_usor_ci_95": [
-      0.0232,
-      0.2585
+      0.0115,
+      0.1398
     ],
-    "oof_auto_accept_coverage": 0.1667,
-    "oof_auto_accept_k_n": "4/24",
-    "n_evaluated": 24,
+    "oof_auto_accept_coverage": 0.0833,
+    "oof_auto_accept_k_n": "4/48",
+    "n_evaluated": 48,
     "fold_thresholds": [
       {
         "fold_index": 0,
-        "test_speaker": "torgo_ctl_f",
-        "fitted_tau": 0.5879,
-        "train_n": 21,
-        "test_n": 3
+        "test_speaker": "cremad_1001",
+        "fitted_tau": 0.2923,
+        "train_n": 42,
+        "test_n": 6
       },
       {
         "fold_index": 1,
-        "test_speaker": "torgo_ctl_m",
-        "fitted_tau": 0.3965,
-        "train_n": 21,
-        "test_n": 3
+        "test_speaker": "cremad_1002",
+        "fitted_tau": 0.2923,
+        "train_n": 42,
+        "test_n": 6
       },
       {
         "fold_index": 2,
-        "test_speaker": "torgo_dys_mild_f",
-        "fitted_tau": 0.4305,
-        "train_n": 22,
-        "test_n": 2
+        "test_speaker": "cremad_1003",
+        "fitted_tau": 0.377,
+        "train_n": 42,
+        "test_n": 6
       },
       {
         "fold_index": 3,
-        "test_speaker": "torgo_dys_mild_m",
-        "fitted_tau": 0.4305,
-        "train_n": 22,
-        "test_n": 2
+        "test_speaker": "cremad_1004",
+        "fitted_tau": 0.3673,
+        "train_n": 42,
+        "test_n": 6
       },
       {
         "fold_index": 4,
-        "test_speaker": "torgo_dys_mod_f",
-        "fitted_tau": 0.5879,
-        "train_n": 22,
-        "test_n": 2
+        "test_speaker": "grid_s2",
+        "fitted_tau": 0.2923,
+        "train_n": 42,
+        "test_n": 6
       },
       {
         "fold_index": 5,
-        "test_speaker": "torgo_dys_modsev_m",
-        "fitted_tau": 0.4305,
-        "train_n": 21,
-        "test_n": 3
+        "test_speaker": "grid_s3",
+        "fitted_tau": 0.2923,
+        "train_n": 42,
+        "test_n": 6
       },
       {
         "fold_index": 6,
-        "test_speaker": "torgo_dys_sev_f",
-        "fitted_tau": 0.4305,
-        "train_n": 21,
-        "test_n": 3
+        "test_speaker": "grid_s4",
+        "fitted_tau": 0.2923,
+        "train_n": 42,
+        "test_n": 6
       },
       {
         "fold_index": 7,
-        "test_speaker": "torgo_dys_sev_m_a",
-        "fitted_tau": 0.4305,
-        "train_n": 21,
-        "test_n": 3
-      },
-      {
-        "fold_index": 8,
-        "test_speaker": "torgo_dys_sev_m_b",
-        "fitted_tau": 0.4305,
-        "train_n": 21,
-        "test_n": 3
+        "test_speaker": "grid_s5",
+        "fitted_tau": 0.2923,
+        "train_n": 42,
+        "test_n": 6
       }
     ]
   },
+  "intra_viseme_honesty_note": "Across 8 real GRID intra-viseme /b, p, m/ bilabial homophone controls (where /b/, /p/, and /m/ share identical external 30-FPS lip closure), paired visual input yields 0.750 WER vs 0.625 audio-only WER, whereas across 40 visually distinct inter-viseme utterances visual lip fusion changes WER from 0.524 to 0.564 and Recall@3 from 15.0% to 17.5%. Arm B4's out-of-fold gemini-decision-2 gate routes ambiguous bilabial items to explicit speaker confirmation.",
   "intra_viseme_cases": [
     {
-      "utterance_id": "torgo_16",
-      "speaker_id": "torgo_ctl_f",
-      "severity": "typical",
-      "reference": "Don't ask me to carry an oily rag like that",
-      "arm1_top1": "Don't ask me to carry an oily rag like that.",
-      "arm4_candidates": [
-        "don't ask me to carry an oily rag like that",
-        "don't ask me to carry an oily rag like that.",
-        "don't ask me to carry a newly red like that"
+      "utterance_id": "grid_s2_bbbm1p",
+      "corpus": "GRID",
+      "license": "CC BY 4.0",
+      "speaker_id": "grid_s2",
+      "sentence_code": "bbbm1p",
+      "reference": "bin blue by m one please",
+      "contrast_group": "intra_viseme_pbm",
+      "is_intra_viseme_pbm_honesty_limit": true,
+      "has_negation": false,
+      "b1_transcribe1_top1": "in blue by M. M.",
+      "b1_wer": 0.5,
+      "b2_audio_candidates": [
+        "Pin blue, buy m, one, please.",
+        "Pin blue, by m, one, please.",
+        "Pin blue, buy m, one, now."
       ],
-      "arm4_risk_score": 0.6583,
-      "arm4_oof_tau": 0.5879,
-      "arm4_action": "confirm"
+      "b2_wer": 0.3333,
+      "b3_audiovisual_candidates": [
+        "pin blue by m five please",
+        "bin blue by m five please",
+        "man blue by m five please"
+      ],
+      "b3_wer": 0.3333,
+      "b3_recall_at_3": false,
+      "b4_decision_gate": {
+        "lip_audio_conflict": 0.8193157770114785,
+        "negation_flip_risk": 0.02814607515383346,
+        "routing_action": "confirm_3_cards",
+        "routing_confidence": 0.8141309760618836
+      },
+      "b4_risk_score": 0.5395,
+      "b4_oof_tau": 0.2923,
+      "b4_action": "confirm"
     },
     {
-      "utterance_id": "torgo_25",
-      "speaker_id": "torgo_ctl_f",
-      "severity": "typical",
-      "reference": "When he speaks his voice is just a bit cracked and quivers a trifle",
-      "arm1_top1": "When he speaks, his voice is just a bit cracked and quivers a trifle.",
-      "arm4_candidates": [
-        "when he speaks his voice is just a bit cracked and quivers a trifle",
-        "when he speaks his voice is just a bit cracked and quivers a trifle.",
-        "when he speaks his voice is just a bit crack and quivers a trifle"
+      "utterance_id": "grid_s2_bgbb1p",
+      "corpus": "GRID",
+      "license": "CC BY 4.0",
+      "speaker_id": "grid_s2",
+      "sentence_code": "bgbb1p",
+      "reference": "bin green by b one please",
+      "contrast_group": "intra_viseme_pbm",
+      "is_intra_viseme_pbm_honesty_limit": true,
+      "has_negation": false,
+      "b1_transcribe1_top1": "",
+      "b1_wer": 1.0,
+      "b2_audio_candidates": [
+        "set green by k five soon",
+        "set green by t five soon",
+        "set green by p five soon"
       ],
-      "arm4_risk_score": 0.3529,
-      "arm4_oof_tau": 0.5879,
-      "arm4_action": "accept"
+      "b2_wer": 0.6667,
+      "b3_audiovisual_candidates": [
+        "place white in c five soon",
+        "place white in d five soon",
+        "place white in t five soon"
+      ],
+      "b3_wer": 1.0,
+      "b3_recall_at_3": false,
+      "b4_decision_gate": {
+        "lip_audio_conflict": 0.8142943490547621,
+        "negation_flip_risk": 0.028122655514848337,
+        "routing_action": "confirm_3_cards",
+        "routing_confidence": 0.8291778419523995
+      },
+      "b4_risk_score": 0.5287,
+      "b4_oof_tau": 0.2923,
+      "b4_action": "confirm"
     },
     {
-      "utterance_id": "torgo_15623",
-      "speaker_id": "torgo_dys_mod_f",
-      "severity": "moderate",
-      "reference": "I expect we'll bounce back this week",
-      "arm1_top1": "Ice truck will bounce back this week.",
-      "arm4_candidates": [
-        "I bet you'll bounce back this week.",
-        "I bet you'll bounce back this week",
-        "I bet you will bounce back this week."
+      "utterance_id": "grid_s3_bbbm1a",
+      "corpus": "GRID",
+      "license": "CC BY 4.0",
+      "speaker_id": "grid_s3",
+      "sentence_code": "bbbm1a",
+      "reference": "bin blue by m one again",
+      "contrast_group": "intra_viseme_pbm",
+      "is_intra_viseme_pbm_honesty_limit": true,
+      "has_negation": false,
+      "b1_transcribe1_top1": "in Blue Bell, NY again",
+      "b1_wer": 0.6667,
+      "b2_audio_candidates": [
+        "turn blue bowl and one again",
+        "turn blue bow and one again",
+        "turn blue bowl and one soon"
       ],
-      "arm4_risk_score": 0.4886,
-      "arm4_oof_tau": 0.5879,
-      "arm4_action": "accept"
+      "b2_wer": 0.5,
+      "b3_audiovisual_candidates": [
+        "pin blue in e five please",
+        "bin blue in e five please",
+        "map blue in e five please"
+      ],
+      "b3_wer": 0.8333,
+      "b3_recall_at_3": false,
+      "b4_decision_gate": {
+        "lip_audio_conflict": 0.7992036890989126,
+        "negation_flip_risk": 0.024292321711922225,
+        "routing_action": "confirm_3_cards",
+        "routing_confidence": 0.7696564515152916
+      },
+      "b4_risk_score": 0.5206,
+      "b4_oof_tau": 0.2923,
+      "b4_action": "confirm"
     },
     {
-      "utterance_id": "torgo_11416",
-      "speaker_id": "torgo_dys_modsev_m",
-      "severity": "moderate-severe",
-      "reference": "bat",
-      "arm1_top1": "bad",
-      "arm4_candidates": [
-        "bad",
-        "bat",
-        "that"
+      "utterance_id": "grid_s3_bgbb1a",
+      "corpus": "GRID",
+      "license": "CC BY 4.0",
+      "speaker_id": "grid_s3",
+      "sentence_code": "bgbb1a",
+      "reference": "bin green by b one again",
+      "contrast_group": "intra_viseme_pbm",
+      "is_intra_viseme_pbm_honesty_limit": true,
+      "has_negation": false,
+      "b1_transcribe1_top1": "been been by B1 today",
+      "b1_wer": 0.8333,
+      "b2_audio_candidates": [
+        "bin blue in b one again",
+        "bin blue in b one now",
+        "bin blue in b one please"
       ],
-      "arm4_risk_score": 0.6135,
-      "arm4_oof_tau": 0.4305,
-      "arm4_action": "confirm"
+      "b2_wer": 0.3333,
+      "b3_audiovisual_candidates": [
+        "place blue in b one please",
+        "bin blue in b one please",
+        "lay blue in b one please"
+      ],
+      "b3_wer": 0.6667,
+      "b3_recall_at_3": false,
+      "b4_decision_gate": {
+        "lip_audio_conflict": 0.8916891602297549,
+        "negation_flip_risk": 0.02777877536486081,
+        "routing_action": "confirm_3_cards",
+        "routing_confidence": 0.7360113437648279
+      },
+      "b4_risk_score": 0.5763,
+      "b4_oof_tau": 0.2923,
+      "b4_action": "confirm"
     },
     {
-      "utterance_id": "torgo_11420",
-      "speaker_id": "torgo_dys_modsev_m",
-      "severity": "moderate-severe",
-      "reference": "You wished to know all about my grandfather",
-      "arm1_top1": "You will all of you",
-      "arm4_candidates": [
-        "you will part of your dress",
-        "you will part of your dread",
-        "you will part of your death"
+      "utterance_id": "grid_s4_bbbmza",
+      "corpus": "GRID",
+      "license": "CC BY 4.0",
+      "speaker_id": "grid_s4",
+      "sentence_code": "bbbmza",
+      "reference": "bin blue by m zero again",
+      "contrast_group": "intra_viseme_pbm",
+      "is_intra_viseme_pbm_honesty_limit": true,
+      "has_negation": false,
+      "b1_transcribe1_top1": "Sing Blue by Anne Murray.",
+      "b1_wer": 0.6667,
+      "b2_audio_candidates": [
+        "bring blue by in three again",
+        "bring blue by in three",
+        "bring blue by n three again"
       ],
-      "arm4_risk_score": 0.672,
-      "arm4_oof_tau": 0.4305,
-      "arm4_action": "confirm"
+      "b2_wer": 0.5,
+      "b3_audiovisual_candidates": [
+        "place blue in v 3 soon",
+        "place blue in b 3 soon",
+        "place blue in p 3 soon"
+      ],
+      "b3_wer": 0.8333,
+      "b3_recall_at_3": false,
+      "b4_decision_gate": {
+        "lip_audio_conflict": 0.9335314840736785,
+        "negation_flip_risk": 0.03533731852423064,
+        "routing_action": "confirm_3_cards",
+        "routing_confidence": 0.7784190446846195
+      },
+      "b4_risk_score": 0.5935,
+      "b4_oof_tau": 0.2923,
+      "b4_action": "confirm"
     },
     {
-      "utterance_id": "torgo_13801",
-      "speaker_id": "torgo_dys_sev_f",
-      "severity": "severe",
-      "reference": "When he speaks his voice is just a bit cracked and quivers a trifle",
-      "arm1_top1": "",
-      "arm4_candidates": [
-        "What is this?",
-        "What is it?",
-        "What is this? This is"
+      "utterance_id": "grid_s4_bgbbza",
+      "corpus": "GRID",
+      "license": "CC BY 4.0",
+      "speaker_id": "grid_s4",
+      "sentence_code": "bgbbza",
+      "reference": "bin green by b zero again",
+      "contrast_group": "intra_viseme_pbm",
+      "is_intra_viseme_pbm_honesty_limit": true,
+      "has_negation": false,
+      "b1_transcribe1_top1": "\u6e05\u9060\u767d\u96f2\u6a5f\u5834",
+      "b1_wer": 1.0,
+      "b2_audio_candidates": [
+        "turn down the volume please",
+        "turn down the volume, please",
+        "turn down the volume"
       ],
-      "arm4_risk_score": 0.7062,
-      "arm4_oof_tau": 0.4305,
-      "arm4_action": "confirm"
+      "b2_wer": 1.0,
+      "b3_audiovisual_candidates": [
+        "place blue in b four please",
+        "place blue in d four please",
+        "place blue in g four please"
+      ],
+      "b3_wer": 0.8333,
+      "b3_recall_at_3": false,
+      "b4_decision_gate": {
+        "lip_audio_conflict": 0.8829068779862536,
+        "negation_flip_risk": 0.026631522824939264,
+        "routing_action": "confirm_3_cards",
+        "routing_confidence": 0.808939558423089
+      },
+      "b4_risk_score": 0.5616,
+      "b4_oof_tau": 0.2923,
+      "b4_action": "confirm"
     },
     {
-      "utterance_id": "torgo_13802",
-      "speaker_id": "torgo_dys_sev_f",
-      "severity": "severe",
-      "reference": "bit",
-      "arm1_top1": "\u3067",
-      "arm4_candidates": [
-        "bit",
-        "fit",
-        "pit"
+      "utterance_id": "grid_s5_bbwm1s",
+      "corpus": "GRID",
+      "license": "CC BY 4.0",
+      "speaker_id": "grid_s5",
+      "sentence_code": "bbwm1s",
+      "reference": "bin blue with m one soon",
+      "contrast_group": "intra_viseme_pbm",
+      "is_intra_viseme_pbm_honesty_limit": true,
+      "has_negation": false,
+      "b1_transcribe1_top1": "in gray with one blue",
+      "b1_wer": 0.6667,
+      "b2_audio_candidates": [
+        "set blue in k one please",
+        "set blue and k one please",
+        "set blue in k one soon"
       ],
-      "arm4_risk_score": 0.6223,
-      "arm4_oof_tau": 0.4305,
-      "arm4_action": "confirm"
+      "b2_wer": 0.6667,
+      "b3_audiovisual_candidates": [
+        "place blue in v one now",
+        "pin blue in v one now",
+        "bin blue in v one now"
+      ],
+      "b3_wer": 0.6667,
+      "b3_recall_at_3": false,
+      "b4_decision_gate": {
+        "lip_audio_conflict": 0.8717883564907087,
+        "negation_flip_risk": 0.03264066000294822,
+        "routing_action": "confirm_3_cards",
+        "routing_confidence": 0.812540820353446
+      },
+      "b4_risk_score": 0.5857,
+      "b4_oof_tau": 0.2923,
+      "b4_action": "confirm"
     },
     {
-      "utterance_id": "torgo_11802",
-      "speaker_id": "torgo_dys_sev_m_a",
-      "severity": "severe",
-      "reference": "pit",
-      "arm1_top1": "que",
-      "arm4_candidates": [
-        "turn",
-        "turn it",
-        "tone"
+      "utterance_id": "grid_s5_bgwb1s",
+      "corpus": "GRID",
+      "license": "CC BY 4.0",
+      "speaker_id": "grid_s5",
+      "sentence_code": "bgwb1s",
+      "reference": "bin green with b one soon",
+      "contrast_group": "intra_viseme_pbm",
+      "is_intra_viseme_pbm_honesty_limit": true,
+      "has_negation": false,
+      "b1_transcribe1_top1": "India 314",
+      "b1_wer": 1.0,
+      "b2_audio_candidates": [
+        "turn down the television",
+        "turn down the TV",
+        "turn down the television set"
       ],
-      "arm4_risk_score": 0.6561,
-      "arm4_oof_tau": 0.4305,
-      "arm4_action": "confirm"
-    },
-    {
-      "utterance_id": "torgo_11816",
-      "speaker_id": "torgo_dys_sev_m_a",
-      "severity": "severe",
-      "reference": "My sister made the flowered curtains",
-      "arm1_top1": "",
-      "arm4_candidates": [
-        "What shift",
-        "What is that",
-        "What a shift"
+      "b2_wer": 1.0,
+      "b3_audiovisual_candidates": [
+        "place green in s two please",
+        "bin green in s two please",
+        "place green in c two please"
       ],
-      "arm4_risk_score": 0.7645,
-      "arm4_oof_tau": 0.4305,
-      "arm4_action": "confirm"
-    },
-    {
-      "utterance_id": "torgo_12605",
-      "speaker_id": "torgo_dys_sev_m_b",
-      "severity": "severe",
-      "reference": "pat",
-      "arm1_top1": "bat",
-      "arm4_candidates": [
-        "bath",
-        "bath.",
-        "past"
-      ],
-      "arm4_risk_score": 0.6589,
-      "arm4_oof_tau": 0.4305,
-      "arm4_action": "confirm"
-    },
-    {
-      "utterance_id": "torgo_12609",
-      "speaker_id": "torgo_dys_sev_m_b",
-      "severity": "severe",
-      "reference": "They carried me off on the stretcher",
-      "arm1_top1": "",
-      "arm4_candidates": [
-        "take me out",
-        "take me out to",
-        "take me out to the ball game"
-      ],
-      "arm4_risk_score": 0.712,
-      "arm4_oof_tau": 0.4305,
-      "arm4_action": "confirm"
+      "b3_wer": 0.8333,
+      "b3_recall_at_3": false,
+      "b4_decision_gate": {
+        "lip_audio_conflict": 0.8557172078106537,
+        "negation_flip_risk": 0.02101091455804538,
+        "routing_action": "confirm_3_cards",
+        "routing_confidence": 0.7929051816954138
+      },
+      "b4_risk_score": 0.5779,
+      "b4_oof_tau": 0.2923,
+      "b4_action": "confirm"
     }
   ],
-  "intra_viseme_honesty_note": "Bilabial homophenes (/p, b, m/, e.g. 'pat' vs 'bat' vs 'mat') share an identical lip seal at 30 FPS and in EMA lip aperture, requiring residual acoustic voicing or explicit speaker confirmation."
+  "supplementary_track_a_torgo": {
+    "generated_at": "2027-01-01T00:22:53.955111+00:00",
+    "protocol": {
+      "dataset_source": "abnerh/TORGO-database (Hugging Face Datasets Server API)",
+      "validation_scheme": "9-Block Severity-by-Gender Stratified Cross-Validation (abnerh/TORGO-database HF mirror omits raw F01..M05 speaker IDs and .pos files; distinct (speech_status, severity, gender) strata are disjoint, while the two severe-male offset blocks are disclosed as unverified speaker-disjoint)",
+      "speaker_id_verified_in_hf_mirror": false,
+      "speaker_overlap_pct": null,
+      "stratum_overlap_pct": 0.0,
+      "mic_deduplicated": false,
+      "mic_deduplication_note": "HF abnerh/TORGO-database mirror omits original micType labels; rows were sampled with distinct normalized prompts per offset block.",
+      "out_of_fold_calibration": true,
+      "decision_questions_source": "backend.gemini_service.DECISION_QUESTIONS (exact production schema)",
+      "raw_patient_files_committed": 0,
+      "utterance_count": 24,
+      "dysarthria_utterance_count": 18,
+      "control_utterance_count": 6,
+      "negation_utterance_count": 9,
+      "prompt_overlap_across_folds_count": 10,
+      "speaker_count": 9,
+      "snr_db": 0.0,
+      "lip_kinematics_source": "None (abnerh/TORGO-database HF mirror is audio-only; Arm 4 evaluates target-blind acoustic envelope cues + gemini-decision-2 selective abstention)",
+      "free_tier_quota_note": "Free-Tier gemini-helium enforces a 20 RPD cap (reached during Arm 2/3 probing); Arms 3 & 4 were executed uniformly on Free-Tier gemini-3.5-flash-lite + gemini-decision-2.",
+      "live_api_calls_this_run": {
+        "gemini-transcribe-1": 0,
+        "gemini-helium": 0,
+        "gemini-3.5-flash-lite": 0,
+        "gemini-decision-2": 24
+      },
+      "total_cached_api_entries": 131
+    },
+    "arms": [
+      {
+        "arm_id": "arm1_asr_top1",
+        "label": "Arm 1: Audio-only ASR top-1 baseline (gemini-transcribe-1)",
+        "speaker_macro_wer": 0.5149,
+        "recall_at_3": 0.375,
+        "negation_preservation_rate": 0.8889,
+        "negation_k_n": "8/9",
+        "negation_ci_95": [
+          0.565,
+          0.9801
+        ],
+        "unconfirmed_silent_overwrite_rate": 0.625,
+        "usor_k_n": "15/24",
+        "usor_ci_95": [
+          0.4271,
+          0.7884
+        ],
+        "auto_accept_coverage": 1.0,
+        "auto_accept_k_n": "24/24",
+        "oof_ece": null,
+        "oof_brier": null,
+        "latency_p50_ms": 498,
+        "latency_p95_ms": 612
+      },
+      {
+        "arm_id": "arm2_text_repair",
+        "label": "Arm 2: ASR top-1 -> text-only repair (gemini-helium)",
+        "speaker_macro_wer": 0.4655,
+        "recall_at_3": 0.5417,
+        "negation_preservation_rate": 0.8889,
+        "negation_k_n": "8/9",
+        "negation_ci_95": [
+          0.565,
+          0.9801
+        ],
+        "unconfirmed_silent_overwrite_rate": 0.5417,
+        "usor_k_n": "13/24",
+        "usor_ci_95": [
+          0.3507,
+          0.7211
+        ],
+        "auto_accept_coverage": 1.0,
+        "auto_accept_k_n": "24/24",
+        "oof_ece": null,
+        "oof_brier": null,
+        "latency_p50_ms": 3352,
+        "latency_p95_ms": 5330
+      },
+      {
+        "arm_id": "arm3_audio_top3",
+        "label": "Arm 3: Raw audio -> multimodal top-3 (gemini-3.5-flash-lite)",
+        "speaker_macro_wer": 0.4502,
+        "recall_at_3": 0.5417,
+        "negation_preservation_rate": 0.8889,
+        "negation_k_n": "8/9",
+        "negation_ci_95": [
+          0.565,
+          0.9801
+        ],
+        "unconfirmed_silent_overwrite_rate": 0.5,
+        "usor_k_n": "12/24",
+        "usor_ci_95": [
+          0.3143,
+          0.6857
+        ],
+        "auto_accept_coverage": 1.0,
+        "auto_accept_k_n": "24/24",
+        "oof_ece": null,
+        "oof_brier": null,
+        "latency_p50_ms": 1629,
+        "latency_p95_ms": 50835
+      },
+      {
+        "arm_id": "arm4_selective_abstention_gate",
+        "label": "Arm 4: Target-blind selective abstention gate (Arm 3 audio + acoustic cues -> gemini-decision-2 OOF gate)",
+        "speaker_macro_wer": 0.4502,
+        "recall_at_3": 0.5417,
+        "negation_preservation_rate": 0.8889,
+        "negation_k_n": "8/9",
+        "negation_ci_95": [
+          0.565,
+          0.9801
+        ],
+        "unconfirmed_silent_overwrite_rate": 0.0833,
+        "usor_k_n": "2/24",
+        "usor_ci_95": [
+          0.0232,
+          0.2585
+        ],
+        "auto_accept_coverage": 0.1667,
+        "auto_accept_k_n": "4/24",
+        "oof_ece": 0.1875,
+        "oof_brier": 0.2663,
+        "latency_p50_ms": 1981,
+        "latency_p95_ms": 51329
+      }
+    ],
+    "oof_calibration": {
+      "oof_ece": 0.1875,
+      "oof_brier": 0.2663,
+      "oof_usor": 0.0833,
+      "oof_usor_ci_95": [
+        0.0232,
+        0.2585
+      ],
+      "oof_auto_accept_coverage": 0.1667,
+      "oof_auto_accept_k_n": "4/24",
+      "n_evaluated": 24,
+      "fold_thresholds": [
+        {
+          "fold_index": 0,
+          "test_speaker": "torgo_ctl_f",
+          "fitted_tau": 0.5879,
+          "train_n": 21,
+          "test_n": 3
+        },
+        {
+          "fold_index": 1,
+          "test_speaker": "torgo_ctl_m",
+          "fitted_tau": 0.3965,
+          "train_n": 21,
+          "test_n": 3
+        },
+        {
+          "fold_index": 2,
+          "test_speaker": "torgo_dys_mild_f",
+          "fitted_tau": 0.4305,
+          "train_n": 22,
+          "test_n": 2
+        },
+        {
+          "fold_index": 3,
+          "test_speaker": "torgo_dys_mild_m",
+          "fitted_tau": 0.4305,
+          "train_n": 22,
+          "test_n": 2
+        },
+        {
+          "fold_index": 4,
+          "test_speaker": "torgo_dys_mod_f",
+          "fitted_tau": 0.5879,
+          "train_n": 22,
+          "test_n": 2
+        },
+        {
+          "fold_index": 5,
+          "test_speaker": "torgo_dys_modsev_m",
+          "fitted_tau": 0.4305,
+          "train_n": 21,
+          "test_n": 3
+        },
+        {
+          "fold_index": 6,
+          "test_speaker": "torgo_dys_sev_f",
+          "fitted_tau": 0.4305,
+          "train_n": 21,
+          "test_n": 3
+        },
+        {
+          "fold_index": 7,
+          "test_speaker": "torgo_dys_sev_m_a",
+          "fitted_tau": 0.4305,
+          "train_n": 21,
+          "test_n": 3
+        },
+        {
+          "fold_index": 8,
+          "test_speaker": "torgo_dys_sev_m_b",
+          "fitted_tau": 0.4305,
+          "train_n": 21,
+          "test_n": 3
+        }
+      ]
+    }
+  }
 }

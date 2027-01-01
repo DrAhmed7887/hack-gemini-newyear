@@ -177,7 +177,7 @@ export function BenchmarkView() {
       >
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 className="type-heading m-0" style={{ color: "var(--text-primary)" }}>
-            Four-arm ablation table
+            Four-arm ablation table (Track-B real audio-visual corpora)
           </h2>
           <span className="type-sm tabular-nums" style={{ color: "var(--text-muted)" }}>
             {stressMode
@@ -368,12 +368,17 @@ export function BenchmarkView() {
             className="space-y-2.5 pl-5 m-0 type-body prose-measure"
             style={{ color: "var(--text-primary)" }}
           >
-            <li>{displayedSummary.citation_torgo}</li>
             <li>{displayedSummary.citation_cremad}</li>
+            {displayedSummary.citation_grid && <li>{displayedSummary.citation_grid}</li>}
+            <li>{displayedSummary.citation_torgo}</li>
           </ul>
           <p className="type-sm prose-measure m-0 pt-2" style={{ color: "var(--text-muted)" }}>
-            Offline TORGO audio and Carstens AG500 articulatory files stay strictly local during
-            evaluation and are never committed to Git, bundled in the frontend, or hosted publicly.
+            Track-B evaluates 48 real RGB video utterances across 8 verified disjoint speakers
+            (CREMA-D ODbL v1.0 + GRID CC BY 4.0, 100.0% MediaPipe FaceLandmarker detection, 0.0%
+            speaker overlap). Supplementary Track-A evaluates 24 dysarthric and control TORGO audio
+            utterances (USOR reduced from 62.5% to 8.3% via out-of-fold selective abstention). Raw
+            TORGO audio and Carstens AG500 articulatory files stay strictly local and are never
+            committed to Git or hosted publicly.
           </p>
         </section>
 

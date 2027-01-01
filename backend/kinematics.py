@@ -144,20 +144,25 @@ def build_kinematic_prompt_summary(
     if kin.head_nod_detected:
         cues.append("head_nod_detected (affirmative gesture cue)")
 
-    return {
+    windows = detect_bilabial_windows(kin.frames, fps=kin.fps) if kin.frames else []
+    payload: dict[str, Any] = {
         "fps": kin.fps,
         "frame_count": kin.frame_count,
         "bilabial_closure_count": kin.bilabial_closure_count,
         "longest_bilabial_seal_ms": kin.longest_bilabial_seal_ms,
+        "bilabial_windows_ms": [[int(s), int(e)] for s, e in windows[:6]],
         "mouth_close_peak": round(kin.mouth_close_peak, 3),
         "mouth_pucker_peak": round(kin.mouth_pucker_peak, 3),
         "jaw_open_peak": round(kin.jaw_open_peak, 3),
         "head_shake_detected": kin.head_shake_detected,
         "head_nod_detected": kin.head_nod_detected,
         "articulatory_cues": cues,
-        "audio_only_hint": audio_only_hint,
-        "scenario_id": scenario_id,
     }
+    if audio_only_hint:
+        payload["audio_only_hint"] = audio_only_hint
+    if scenario_id:
+        payload["scenario_id"] = scenario_id
+    return payload
 
 
 def synthesize_scenario_kinematics(

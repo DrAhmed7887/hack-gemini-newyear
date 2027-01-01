@@ -57,13 +57,13 @@ All text/surface pairings meet or exceed **WCAG 2.2 AA (`>= 4.5:1`)**, with conf
 - **Single-Line Top Masthead:** Compact `60px` height, bold `Say It My Way` wordmark on the left, connected segmented workspace switcher (`Sandbox replay` | `Live camera & mic` | `Offline benchmark`) in the center, and theme toggle on the right. Clean `1px` bottom hairline separation on scroll.
 - **Side-by-Side "Silent Overwrite Caught" Workbench:**
   - **Left Column (`Audio-only baseline`):** Acoustic waveform canvas + red locked transcript panel demonstrating how audio-only top-1 commits a meaning-changing error without asking.
-  - **Right Column (`Audio + 30-FPS lip movement`):** High-contrast lip-contour & 478-landmark mouth viewport + synchronized `mouthClose` / `mouthPucker` / `headYaw` trace zooming onto the `140 ms` bilabial seal, paired with `gemini-decision-2` calibrated probability bars (`Lip-audio conflict`, `Negation flip risk`) and the confirmation deck.
+  - **Right Column (`Audio + 30-FPS lip movement`):** Real 6-frame privacy-cropped lower-face mouth-ROI strip + synchronized `mouthClose` / `mouthPucker` / `headYaw` trace zooming onto the bilabial closure window, paired with human-readable conflict and negation safety bars (with raw `gemini-decision-2` `noul` scores, model IDs, and `HMAC-SHA256` `jti` security details neatly tucked inside a collapsible `<details>` **Technical details** drawer) and the confirmation deck.
 - **Motor-Accessible Confirmation Deck (4 Large Interactive Cards):**
   - 3 ranked candidate cards (`1`, `2`, `3` keyboard shortcuts) + 1 prominent **`None of these: ask one yes or no question`** card (`0` or `Escape` shortcut).
   - Minimum touch height `76px`, `12px` border radius, `2px` border (`--border-strong` at rest, `--accent-primary` on focus/hover, `--state-confirmed-border` once confirmed), `3px` high-visibility focus ring (`outline-offset: 2px`).
   - Head-nod / head-shake dwell progress indicator (`600 ms` fill bar) so hands-free speakers see exact visual feedback before confirmation commits.
 - **Scenario & Honesty Switcher (Non-Button Control):**
-  - Connected segmented radio bar above the replay stage with 4 everyday adult scenarios (`Chair & heel discomfort`, `Water vs coffee`, `Head-shake refusal`, `Quiet room request`) plus **`A case our system got wrong`** (honest `/p, b, m/` intra-viseme limit case).
+  - Connected segmented radio bar above the replay stage with 4 real recorded audio-visual captures (`CREMA-D` `ODbL v1.0` + `GRID` `CC BY 4.0`) plus **`A case our system got wrong`** (honest `/p, b, m/` intra-viseme bilabial limit capture).
 - **Confirmed Voicing Bar:**
   - Remains locked (`Voicing blocked until speaker confirms`) until a confirmation token is minted. Once confirmed, plays `gemini-3.8-flash-lite-tts` audio (or live fallback notice), displays `"AI-voiced via Gemini (SynthID preserved)"`, and offers `"Play original voice"` alongside it.
 

@@ -44,7 +44,7 @@ export function DecisionGateMeters({
     >
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h3 className="type-body font-semibold m-0" style={{ color: "var(--text-primary)" }}>
-          Calibrated conflict and negation gate ({decisionModel.replace("models/", "")})
+          Conflict and negation safety check
         </h3>
         <span className="type-sm tabular-nums" style={{ color: "var(--text-muted)" }}>
           {sourceLabel}
@@ -55,9 +55,9 @@ export function DecisionGateMeters({
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div className="space-y-1.5">
           <div className="flex items-center justify-between gap-2 type-sm tabular-nums">
-            <span style={{ color: "var(--text-primary)" }}>Lip-audio conflict</span>
+            <span style={{ color: "var(--text-primary)" }}>Lip-audio mismatch</span>
             <strong style={{ color: "var(--state-gate-text)" }}>
-              {gate.lip_audio_conflict.noul.toFixed(2)} ({conflictPct.toFixed(0)}%)
+              {conflictPct.toFixed(0)}%
             </strong>
           </div>
           <div
@@ -81,7 +81,7 @@ export function DecisionGateMeters({
 
         <div className="space-y-1.5">
           <div className="flex items-center justify-between gap-2 type-sm tabular-nums">
-            <span style={{ color: "var(--text-primary)" }}>Negation flip risk</span>
+            <span style={{ color: "var(--text-primary)" }}>Negation drop risk</span>
             <strong
               style={{
                 color:
@@ -90,7 +90,7 @@ export function DecisionGateMeters({
                     : "var(--text-muted)",
               }}
             >
-              {gate.negation_flip_risk.noul.toFixed(2)} ({negationPct.toFixed(0)}%)
+              {negationPct.toFixed(0)}%
             </strong>
           </div>
           <div
@@ -124,13 +124,34 @@ export function DecisionGateMeters({
         }}
       >
         <span>
-          <strong style={{ color: "var(--text-primary)" }}>Routing policy:</strong>{" "}
+          <strong style={{ color: "var(--text-primary)" }}>Safety action:</strong>{" "}
           {policyText} ({routingPct.toFixed(0)}%)
         </span>
         <span style={{ color: "var(--state-gate-text)", fontWeight: 600 }}>
           Auto-voicing locked by speaker-confirmation policy
         </span>
       </div>
+
+      <details className="pt-1 type-sm" style={{ color: "var(--text-muted)" }}>
+        <summary className="cursor-pointer font-medium select-none">
+          Technical details (Gemini models, calibrated scores &amp; verification)
+        </summary>
+        <div className="pt-2 space-y-1 tabular-nums">
+          <p className="m-0">
+            Candidate model: {modelUsed} · Decision model: {decisionModel.replace("models/", "")} ·
+            API policy: v1beta (store=False, 0 decision output tokens)
+          </p>
+          <p className="m-0">
+            Calibrated noul probabilities: lip_audio_conflict={gate.lip_audio_conflict.noul.toFixed(3)},{" "}
+            negation_flip_risk={gate.negation_flip_risk.noul.toFixed(3)}, routing_choice=
+            {gate.routing_action.choice} ({gate.routing_action.confidence.toFixed(3)})
+          </p>
+          <p className="m-0">
+            Voicing guard: server-signed HMAC-SHA256 candidate digest + single-use jti confirmation
+            token required before Gemini 3.8 TTS synthesis.
+          </p>
+        </div>
+      </details>
     </div>
   );
 }

@@ -20,9 +20,10 @@ cryptographically binds speech synthesis to a single-use speaker confirmation
 token verified against server-issued candidates.
 
 - **Click-1 zero-login sandbox:** Opens directly into a mute-safe side-by-side
-  comparison stage with five scripted illustrative scenarios (including an
-  honest `/p, b, m/` intra-viseme limit case) and a one-click **Run live Gemini
-  API check** button.
+  comparison stage with five real recorded audio-visual captures from `CREMA-D`
+  (`ODbL v1.0`) and `GRID` (`CC BY 4.0`) (including an honest `/p, b, m/`
+  intra-viseme bilabial limit case), real 6-frame privacy-cropped mouth-ROI
+  strips, and a zero-hint **Run live Gemini API check** button.
 - **Click-2 opt-in camera and mic:** Runs 30-FPS `FaceLandmarker` blendshapes
   locally in WebAssembly, requires explicit card focus before head-nod
   confirmation, and connects an audio-only stream to `gemini-live-1` over
@@ -63,8 +64,9 @@ audio-only WebRTC 1-turn repair (`InteractionWebRTCTransport`), backed by a
 single-use `jti` token required by `POST /api/voice-confirmed` before calling
 `models/gemini-3.8-flash-lite-tts`, streaming unmodified `audio/wav` bytes with
 SynthID watermarks intact. Open-source packages (`React 19`, `Vite`, `FastAPI`,
-`@mediapipe/tasks-vision`) and offline benchmark data (`TORGO`, Rudzicz et al.
-2012; `CREMA-D`, ODbL v1.0) are disclosed in `THIRD_PARTY_NOTICES.md`.
+`@mediapipe/tasks-vision`) and benchmark corpora (`CREMA-D`, ODbL v1.0; `GRID`,
+CC BY 4.0; `TORGO`, Rudzicz et al. 2012) are disclosed in
+`THIRD_PARTY_NOTICES.md`.
 
 ## Architecture
 
@@ -83,29 +85,53 @@ flowchart LR
     UI -->|"Single-Use HMAC jti Token"| T["gemini-3.8-flash-lite-tts<br/>(SynthID Intact) + Original Audio"]
 ```
 
-## Target-blind 4-arm offline benchmark (`eval/`)
+## Target-blind 4-arm offline benchmarks (`eval/`)
 
-We evaluate `Say It My Way` offline on a 9-block severity-by-gender stratified
-cross-validation slice of `TORGO` (Rudzicz et al., 2012, *Language Resources and
-Evaluation*, 46(4), 523-541; `24` audio utterances: `18` dysarthria + `6`
-control mixed deterministically with `0.0 dB` room and alarm noise). Because the
-Hugging Face `abnerh/TORGO-database` mirror omits raw `F01..M05` speaker IDs and
-Carstens AG500 `.pos` coil files, blocks are stratified across disjoint
-`(speech_status, severity, gender)` groups (with the two severe-male offset
-blocks disclosed as unverified speaker-disjoint), `eval/ag500_pos.py` is tested
-standalone on binary unit fixtures, and Arm 4 evaluates target-blind acoustic
-selective abstention using the exact production `DECISION_QUESTIONS` and pure
-out-of-fold (`OOF`) threshold fitting (`test_arm4_prediction_and_gate_are_invariant_to_reference_text`).
-Among Arm 4's `4` auto-accepted utterances (`16.7%` coverage), `2` had word
-errors (`2/4 = 50.0%` accepted-set error rate vs `12/24 = 50.0%` ungated),
-showing that on audio-only `TORGO` without visual lip video, the lower `USOR`
-(`0.6250 -> 0.0833`) comes from conservative abstention (`83.3%` routed to
-confirmation) and directly motivates our production rule (`auto_voice_allowed =
-False`) requiring speaker confirmation on every utterance.
-Zero `.wav` or `.pos` files are committed to Git. Full details appear in
-`eval/results/ablation_report.md`.
+We evaluate `Say It My Way` across two target-blind 4-arm offline benchmarks
+with strict out-of-fold (`OOF`) threshold calibration and zero raw participant
+media files committed to Git:
 
-| Experimental arm | Speaker-macro WER | Recall@3 | Negation preservation (`k/n`, 95% CI) | Auto-accept coverage | Unconfirmed silent-overwrite rate (`USOR`, 95% CI) | OOF ECE / Brier | Median `p50` latency |
+### Track-B primary real audio-visual benchmark (`CREMA-D` + `GRID`, `n=48`, 8 verified disjoint speakers)
+
+Track-B (`eval/real_av_extractor.py` and `eval/run_track_b_av_ablation.py`)
+evaluates `48` real RGB video utterances (`24` everyday sentences from `CREMA-D`
+actors `1001..1004`, Cao et al. 2014, `ODbL v1.0`, plus `24` minimal-pair
+commands from `GRID` speakers `s2..s5`, Cooke et al. 2006, `CC BY 4.0`, Zenodo
+`3625687`) under deterministic speech-band room noise (`+0.5 dB` SNR, `1750 Hz`
+roll-off) using **8-fold Leave-One-Speaker-Out (`LOSO`) cross-validation
+(`0.0%` speaker overlap)** with MediaPipe `FaceLandmarker` detecting faces across
+all `48/48` video clips. Comparing `Arm B2` (audio-only `gemini-3.5-flash-lite`) against
+`Arm B3` (exact same `gemini-3.5-flash-lite` model + real 6-frame lower-face
+mouth-ROI strip + 30-FPS MediaPipe kinematics) isolates visual lip contribution:
+on `CREMA-D` everyday speech (`n=24`), visual lip cues raise `Recall@3` from
+`20.8%` to `29.2%` (`+8.4` percentage points) and `Negation Preservation` from
+`75.0%` (`6/8`) to `87.5%` (`7/8`). Across `8` `GRID` intra-viseme `/b, p, m/`
+bilabial controls, external 30-FPS lips cannot separate `/p/`, `/b/`, and `/m/`
+(`0.0%` `Recall@3`), and `Arm B4` (`gemini-decision-2` OOF gate) cuts
+`Unconfirmed Silent-Overwrite Rate` (`USOR`) from `87.5%` (`42/48` on
+`gemini-transcribe-1`) and `91.7%` (`44/48` on ungated AV) down to **`4.2%`
+(`2/48`, 95% Wilson CI `[1.1%, 14.0%]`)** at `8.3%` (`4/48`) auto-accept
+coverage. Full details appear in `eval/results/track_b_av_report.md`.
+
+| Track-B experimental arm (`n=48`, 8-fold LOSO, `0.0%` speaker overlap) | Speaker-macro WER | Exact top-1 | Recall@3 | Negation preservation (`k/n`, 95% CI) | Auto-accept coverage | Unconfirmed silent-overwrite rate (`USOR`, 95% CI) | OOF ECE / Brier | Median `p50` latency |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **Arm B1:** Audio-only ASR top-1 (`gemini-transcribe-1`, `0` visual frames) | `0.6040` | `12.5%` | `16.7%` | `0.750` (`6/8`, `[0.409, 0.928]`) | `1.000` (`48/48`) | `0.8750` (`42/48`, `[0.753, 0.941]`) | `—` | `3,291 ms` |
+| **Arm B2:** Audio-only multimodal top-3 (`gemini-3.5-flash-lite`, `0` visual frames) | `0.5382` | `6.2%` | `12.5%` | `0.750` (`6/8`, `[0.409, 0.928]`) | `1.000` (`48/48`) | `0.9375` (`45/48`, `[0.832, 0.979]`) | `—` | `7,673 ms` |
+| **Arm B3:** Audio + real 6-frame mouth-ROI strip + 30-FPS kinematics (`gemini-3.5-flash-lite`) | `0.5868` | `8.3%` | `14.6%` | **`0.875` (`7/8`, `[0.529, 0.978]`)** | `1.000` (`48/48`) | `0.9167` (`44/48`, `[0.805, 0.967]`) | `—` | `8,048 ms` |
+| **Arm B4:** `Say It My Way` (`Arm B3` + `gemini-decision-2` 8-fold LOSO OOF gate) | `0.5868` | `8.3%` | `14.6%` | **`0.875` (`7/8`, `[0.529, 0.978]`)** | `0.083` (`4/48`) | **`0.0417` (`2/48`, `[0.011, 0.140]`)** | `0.3971` / `0.2587` | `9,474 ms` |
+
+### Track-A supplementary dysarthric audio benchmark (`TORGO`, `n=24`)
+
+Track-A (`eval/run_ablation.py`, `eval/results/ablation_report.md`) evaluates a
+9-block severity-by-gender stratified slice of `TORGO` (Rudzicz et al., 2012;
+`24` audio utterances: `18` dysarthria + `6` control at `0.0 dB` room and alarm
+noise). Because the Hugging Face `abnerh/TORGO-database` mirror is audio-only
+and omits raw `F01..M05` speaker IDs, Track-A isolates target-blind acoustic
+selective abstention (`USOR` reduced from `0.6250` on `gemini-transcribe-1` to
+`0.0833` at `16.7%` coverage), motivating our production rule
+(`auto_voice_allowed = False`).
+
+| Track-A experimental arm (`TORGO`, `n=24`) | Speaker-macro WER | Recall@3 | Negation preservation (`k/n`, 95% CI) | Auto-accept coverage | Unconfirmed silent-overwrite rate (`USOR`, 95% CI) | OOF ECE / Brier | Median `p50` latency |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | **Arm 1:** Audio-only ASR top-1 (`gemini-transcribe-1`) | `0.5149` | `0.3750` | `0.889` (`8/9`, `[0.565, 0.980]`) | `1.000` (`24/24`) | `0.6250` (`15/24`, `[0.427, 0.788]`) | `—` | `498 ms` |
 | **Arm 2:** ASR top-1 to text-only repair (`gemini-helium`) | `0.4655` | `0.5417` | `0.889` (`8/9`, `[0.565, 0.980]`) | `1.000` (`24/24`) | `0.5417` (`13/24`, `[0.351, 0.721]`) | `—` | `3,352 ms` |

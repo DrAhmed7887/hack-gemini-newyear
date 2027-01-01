@@ -26,8 +26,10 @@
 - **`TORGO` Database (Offline Academic Evaluation Only):**
   - Rudzicz, F., Namasivayam, A. K., & Wolff, T. (2012). *The TORGO database of acoustic and articulatory speech from speakers with dysarthria.* Language Resources and Evaluation, 46(4), 523–541. University of Toronto & Holland Bloorview Kids Rehabilitation Hospital.
   - Used strictly offline for non-profit academic benchmarking with Leave-One-Speaker-Out evaluation. **Zero raw `.wav` or `.pos` files from `TORGO` are stored in Git, hosted on the live web application, or played in public demo videos.**
-- **`CREMA-D` Dataset (Open Audio-Visual Stress-Test Benchmark):**
-  - Cao, H., Cooper, D. G., Keutmann, M. K., Gur, R. C., Nenkova, A., & Verma, R. (2014). *CREMA-D: Crowd-sourced Emotional Multimodal Actors Dataset.* IEEE Transactions on Affective Computing, 5(4), 377–390. Licensed under **Open Database License (`ODbL v1.0`)** and **Database Contents License (`DbCL v1.0`)**.
+- **`CREMA-D` Dataset (Track-B Real Audio-Visual Benchmark & Privacy-Cropped Click-1 Starter Captures):**
+  - Cao, H., Cooper, D. G., Keutmann, M. K., Gur, R. C., Nenkova, A., & Verma, R. (2014). *CREMA-D: Crowd-sourced Emotional Multimodal Actors Dataset.* IEEE Transactions on Affective Computing, 5(4), 377–390. Licensed under **Open Database License (`ODbL v1.0`)** and **Database Contents License (`DbCL v1.0`)**. Lower-face mouth-only ROI contact sheets (eyes and upper face excluded) and 16 kHz speech excerpts are attributed under `ODbL v1.0` / `DbCL v1.0`.
+- **`GRID` Audio-Visual Corpus (Track-B Real Minimal-Pair Audio-Visual Benchmark & Privacy-Cropped Click-1 Starter Captures):**
+  - Cooke, M., Barker, J., Cunningham, S., & Shao, X. (2006). *An audio-visual corpus for speech perception and automatic speech recognition.* The Journal of the Acoustical Society of America, 120(5), 2421–2424. Zenodo Record `3625687`. Licensed under **Creative Commons Attribution 4.0 International (`CC BY 4.0`)**. Lower-face mouth-only ROI contact sheets (eyes and upper face excluded) and 16 kHz speech excerpts are attributed under `CC BY 4.0`.
 
 ## 4. Development-Time Tooling Disclosure
 

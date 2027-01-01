@@ -51,6 +51,9 @@ class _FakeInteractions:
                 raise err
             return SimpleNamespace(id="interactions/live_mock_001")
 
+        if "transcribe" in model:
+            return SimpleNamespace(output_text="Forget a jacket.")
+
         if "tts" in model:
             wav_b64 = synthesize_speech_like_wav_b64(
                 seed_key="mock_tts",
@@ -210,10 +213,10 @@ def test_scenarios_endpoint_returns_five_signed_scripted_scenarios() -> None:
     body = resp.json()
     assert len(body["scenarios"]) == 5
     first = body["scenarios"][0]
-    assert first["id"] == "chair_heel_negation"
-    assert first["precomputed_analysis"]["source"] == "scripted_illustrative_trace"
-    assert first["precomputed_analysis"]["model_used"] == "scripted-fixture"
-    assert first["precomputed_analysis"]["decision_model_used"] == "scripted-fixture"
+    assert first["id"] == "dont_forget_jacket_negation"
+    assert first["precomputed_analysis"]["source"] == "recorded_real_capture"
+    assert first["precomputed_analysis"]["decision_model_used"] == "gemini-decision-2"
+    assert base64.b64decode(first["mouth_strip_jpeg_b64"])[:3] == b"\xff\xd8\xff"
     assert "." in first["precomputed_analysis"]["candidate_set_token"]
     assert body["scenarios"][4]["is_honesty_limit_case"] is True
 
@@ -228,10 +231,11 @@ def test_analyze_endpoint_mocked_gemini_calls_helium_and_decision2() -> None:
         json={
             "audio_wav_b64": sc.sample_audio_wav_b64,
             "audio_mime_type": "audio/wav",
-            "mouth_strip_jpeg_b64": base64.b64encode(b"\xff\xd8\xff\xd9").decode("ascii"),
+            "mouth_strip_jpeg_b64": sc.mouth_strip_jpeg_b64,
             "kinematics": sc.kinematics.model_dump(exclude={"frames"}),
-            "audio_only_hint": "Move my chair.",
-            "scenario_id": sc.id,
+            "audio_only_hint": None,
+            "scenario_id": None,
+            "include_audio_baseline": True,
         },
     )
     assert resp.status_code == 200
@@ -239,6 +243,7 @@ def test_analyze_endpoint_mocked_gemini_calls_helium_and_decision2() -> None:
     assert data["source"] == "live_gemini_api"
     assert data["model_used"] == "gemini-helium"
     assert data["decision_model_used"] == "gemini-decision-2"
+    assert data["live_audio_baseline_transcript"] == "Forget a jacket."
     assert len(data["candidates"]) == 3
     assert "." in data["candidate_set_token"]
     assert data["decision_gate"]["auto_voice_allowed"] is False
@@ -247,10 +252,14 @@ def test_analyze_endpoint_mocked_gemini_calls_helium_and_decision2() -> None:
     assert data["decision_gate"]["routing_action"]["choice"] == "highlight_negation_guard"
     assert isinstance(data["latency_ms"], int)
 
-    ix_call = [c for name, c in fake.calls if name == "interactions.create"][0]
+    ix_calls = [c for name, c in fake.calls if name == "interactions.create"]
+    assert len(ix_calls) == 2  # gemini-transcribe-1 baseline + gemini-helium AV candidates
+    assert ix_calls[0]["model"] == "gemini-transcribe-1"
+    ix_call = ix_calls[1]
     assert ix_call["store"] is False
     assert any(p.get("type") == "image" for p in ix_call["input"])
     dec_call = [c for name, c in fake.calls if name == "decisions.create"][0]
+    assert any(p.get("type") == "image" for p in dec_call["input"])
     assert set(dec_call["questions"].keys()) == {
         "lip_audio_conflict",
         "negation_flip_risk",

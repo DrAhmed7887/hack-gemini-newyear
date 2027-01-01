@@ -2,6 +2,7 @@ export type WorkspaceTab = "sandbox" | "live" | "benchmark";
 export type ThemeMode = "daylight" | "ink";
 
 export type AnalysisSource =
+  | "recorded_real_capture"
   | "scripted_illustrative_trace"
   | "live_gemini_api"
   | "deterministic_fallback";
@@ -82,6 +83,7 @@ export interface AnalysisPayload {
   binary_repair_question: string;
   decision_gate: DecisionGate;
   latency_ms?: number;
+  live_audio_baseline_transcript?: string | null;
 }
 
 export interface AudioOnlyBaseline {
@@ -101,6 +103,8 @@ export interface ScenarioItem {
   bilabial_window_ms?: [number, number];
   kinematics: KinematicsSummary;
   sample_audio_wav_b64: string;
+  mouth_strip_jpeg_b64?: string | null;
+  media_attribution?: string;
   precomputed_analysis: AnalysisPayload;
 }
 
@@ -115,6 +119,7 @@ export interface AnalyzeRequest {
   kinematics: KinematicsSummary;
   audio_only_hint: string | null;
   scenario_id: string | null;
+  include_audio_baseline?: boolean;
 }
 
 export type ConfirmationMethod =
@@ -194,6 +199,7 @@ export interface BenchmarkArm {
   arm_id: string;
   label: string;
   speaker_macro_wer: number | null;
+  exact_top1_rate?: number | null;
   recall_at_3: number | null;
   negation_preservation_rate: number | null;
   unconfirmed_silent_overwrite_rate: number | null;
@@ -204,20 +210,39 @@ export interface BenchmarkArm {
   latency_p95_ms: number | null;
 }
 
+export interface ContrastStratumMetrics {
+  n: number;
+  b2_audio_wer: number;
+  b3_audiovisual_wer: number;
+  wer_delta_b3_minus_b2: number;
+  b2_audio_recall_at_3: number;
+  b3_audiovisual_recall_at_3: number;
+}
+
 export interface BenchmarkSummary {
   generated_at: string;
   citation_torgo: string;
   citation_cremad: string;
+  citation_grid?: string;
   protocol: {
+    dataset_source?: string;
+    validation_scheme?: string;
     speaker_overlap_pct: number | null;
     mic_deduplicated: boolean;
     out_of_fold_calibration: boolean;
     raw_patient_files_committed: number;
     utterance_count: number | null;
     speaker_count: number | null;
+    mean_mediapipe_face_detection_rate?: number | null;
   };
   arms: BenchmarkArm[];
+  contrast_breakdown?: Record<string, ContrastStratumMetrics>;
   intra_viseme_honesty_note: string;
+  supplementary_track_a_torgo?: {
+    generated_at?: string;
+    protocol?: Record<string, unknown>;
+    arms?: BenchmarkArm[];
+  } | null;
 }
 
 export function getBilabialWindow(scenario: ScenarioItem): [number, number] {
@@ -230,6 +255,9 @@ export function formatAnalysisSourceLabel(
 ): string {
   if (source === "live_gemini_api") {
     return `Live Gemini API (${modelUsed})`;
+  }
+  if (source === "recorded_real_capture") {
+    return `Recorded real capture (${modelUsed})`;
   }
   if (source === "deterministic_fallback") {
     return "Offline deterministic fallback (no server key)";

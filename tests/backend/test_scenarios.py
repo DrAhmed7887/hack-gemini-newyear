@@ -1,4 +1,4 @@
-"""Tests for backend/demo_scenarios.py (5 deterministic Click-1 scenarios + honest provenance)."""
+"""Tests for backend/demo_scenarios.py (5 real recorded CREMA-D + GRID Click-1 scenarios)."""
 
 from __future__ import annotations
 
@@ -6,56 +6,61 @@ import base64
 import io
 import wave
 
+import numpy as np
+
 from backend.demo_scenarios import SAMPLE_RATE_HZ, get_starter_scenarios
 
 
-def test_five_starter_scenarios_present_with_one_honesty_limit_case() -> None:
+def test_five_real_starter_scenarios_present_with_one_honesty_limit_case() -> None:
     scenarios = get_starter_scenarios()
     assert len(scenarios) == 5
 
     ids = [s.id for s in scenarios]
     assert ids == [
-        "chair_heel_negation",
-        "water_not_coffee",
-        "light_off_headshake",
-        "too_loud_door",
-        "bilabial_pill_bill_limit",
+        "dont_forget_jacket_negation",
+        "we_ll_stop_couple_minutes",
+        "maybe_tomorrow_cold",
+        "grid_bin_blue_f_rescue",
+        "grid_bilabial_pbm_limit",
     ]
 
     honesty_cases = [s for s in scenarios if s.is_honesty_limit_case]
     assert len(honesty_cases) == 1
-    assert honesty_cases[0].id == "bilabial_pill_bill_limit"
-    assert "/p, b, m/" in honesty_cases[0].precomputed_analysis.viseme_rationale
-    assert "pat vs bat vs mat" in honesty_cases[0].precomputed_analysis.viseme_rationale
-
-    # Verify Scenario 1 phonetics accuracy: shared /m/ seals + head-shake + nasal negation
-    s1_rationale = scenarios[0].precomputed_analysis.viseme_rationale.lower()
-    assert "share" in s1_rationale
-    assert "head-shake" in s1_rationale
-    assert "headyaw" in s1_rationale
-    assert "nasal negation" in s1_rationale
+    assert honesty_cases[0].id == "grid_bilabial_pbm_limit"
+    assert honesty_cases[0].precomputed_analysis.candidates[0].text != honesty_cases[0].intended_meaning
+    assert any(
+        c.text == honesty_cases[0].intended_meaning
+        for c in honesty_cases[0].precomputed_analysis.candidates
+    )
 
 
-def test_all_five_scenarios_have_valid_16khz_mono_pcm_wav_headers() -> None:
+def test_all_five_scenarios_have_real_16khz_wav_and_valid_mouth_strip_jpeg() -> None:
     scenarios = get_starter_scenarios()
     for sc in scenarios:
-        raw = base64.b64decode(sc.sample_audio_wav_b64)
-        assert raw[:4] == b"RIFF", f"{sc.id} missing RIFF header"
-        assert raw[8:12] == b"WAVE", f"{sc.id} missing WAVE header"
-        with wave.open(io.BytesIO(raw), "rb") as wf:
+        raw_wav = base64.b64decode(sc.sample_audio_wav_b64)
+        assert raw_wav[:4] == b"RIFF", f"{sc.id} missing RIFF header"
+        assert raw_wav[8:12] == b"WAVE", f"{sc.id} missing WAVE header"
+        with wave.open(io.BytesIO(raw_wav), "rb") as wf:
             assert wf.getnchannels() == 1
             assert wf.getsampwidth() == 2
             assert wf.getframerate() == SAMPLE_RATE_HZ
-            expected_frames = int(SAMPLE_RATE_HZ * (sc.duration_ms / 1000.0))
-            assert wf.getnframes() == expected_frames
+            assert wf.getnframes() >= SAMPLE_RATE_HZ  # >= 1.0s real recording
+            pcm = np.frombuffer(wf.readframes(wf.getnframes()), dtype="<i2").astype(np.float64) / 32768.0
+            assert float(np.std(pcm)) > 0.01, f"{sc.id} WAV lacks real speech energy"
+
+        assert sc.mouth_strip_jpeg_b64, f"{sc.id} missing mouth_strip_jpeg_b64"
+        raw_jpg = base64.b64decode(sc.mouth_strip_jpeg_b64)
+        assert raw_jpg[:3] == b"\xff\xd8\xff", f"{sc.id} missing JPEG SOI header"
+        assert len(raw_jpg) > 8_000, f"{sc.id} mouth-ROI JPEG unexpectedly tiny"
+        assert any(lic in sc.media_attribution for lic in ("ODbL v1.0", "CC BY 4.0"))
 
 
-def test_all_scenarios_enforce_honest_fixture_provenance_no_em_dash_and_auto_voice_false() -> None:
+def test_all_scenarios_enforce_recorded_provenance_no_em_dash_and_auto_voice_false() -> None:
     for sc in get_starter_scenarios():
         analysis = sc.precomputed_analysis
-        assert analysis.source == "scripted_illustrative_trace"
-        assert analysis.model_used == "scripted-fixture"
-        assert analysis.decision_model_used == "scripted-fixture"
+        assert analysis.source == "recorded_real_capture"
+        assert analysis.model_used in {"gemini-helium", "gemini-3.5-flash-lite", "gemini-4-hydrogen"}
+        assert analysis.decision_model_used == "gemini-decision-2"
         assert analysis.decision_gate.auto_voice_allowed is False
         assert [c.rank for c in analysis.candidates] == [1, 2, 3]
         assert 0.0 <= analysis.decision_gate.lip_audio_conflict.noul <= 1.0
@@ -63,11 +68,11 @@ def test_all_scenarios_enforce_honest_fixture_provenance_no_em_dash_and_auto_voi
         assert len(sc.kinematics.frames) == sc.kinematics.frame_count
         assert sc.kinematics.frame_count >= 50
 
-        # Non-clinical framing and zero em-dash check across all UI text fields
         joined = " ".join(
             [
                 sc.title,
                 sc.context_note,
+                sc.media_attribution,
                 sc.intended_meaning,
                 sc.audio_only_baseline.transcript,
                 sc.audio_only_baseline.failure_mode,

@@ -51,7 +51,7 @@ function mockDefaultFetch(overrides?: {
       const custom = overrides?.onConfirm?.(body);
       const payload = custom ?? {
         confirmation_token: "cGF5bG9hZA.hmacsignaturehex",
-        confirmed_text: body?.confirmed_text ?? "Don't move my chair, my heel hurts.",
+        confirmed_text: body?.confirmed_text ?? "Don't forget a jacket.",
         issued_at: 1798765000,
         expires_in_seconds: 300,
       };
@@ -69,7 +69,7 @@ function mockDefaultFetch(overrides?: {
         mime_type: "audio/wav",
         model_used: "gemini-3.8-flash-lite-tts",
         provenance_label: "AI-voiced via Gemini (SynthID watermark preserved)",
-        confirmed_text: body?.confirmed_text ?? "Don't move my chair, my heel hurts.",
+        confirmed_text: body?.confirmed_text ?? "Don't forget a jacket.",
         latency_ms: 340,
       };
       return new Response(JSON.stringify(payload), {
@@ -81,29 +81,29 @@ function mockDefaultFetch(overrides?: {
     if (url.endsWith("/api/repair-turn")) {
       const custom = overrides?.onRepairTurn?.(body);
       const payload = custom ?? {
-        session_nonce: body?.session_nonce ?? "demo_chair_heel_negation",
+        session_nonce: body?.session_nonce ?? "demo_dont_forget_jacket_negation",
         candidate_set_token: "repaired_candidate_set_sig",
         candidates: [
           {
             id: "rep_1",
             rank: 1,
-            text: "Don't move my chair, my heel hurts.",
-            viseme_match_note: "Confirmed refusal to move chair.",
+            text: "Don't forget a jacket.",
+            viseme_match_note: "Confirmed negation on jacket reminder.",
           },
           {
             id: "rep_2",
             rank: 2,
-            text: "Don't move my chair right now.",
-            viseme_match_note: "Direct chair refusal.",
+            text: "Don't forget the jacket.",
+            viseme_match_note: "Definite article variant.",
           },
           {
             id: "rep_3",
             rank: 3,
-            text: "Please leave my chair where it is.",
-            viseme_match_note: "Alternative refusal phrasing.",
+            text: "Please bring a jacket with you.",
+            viseme_match_note: "Alternative jacket phrasing.",
           },
         ],
-        followup_yes_no_question: "Does your heel hurt right now?",
+        followup_yes_no_question: "Did you mean 'Don't forget a jacket'?",
         model_used: "gemini-helium",
       };
       return new Response(JSON.stringify(payload), {
@@ -121,7 +121,7 @@ describe("Say It My Way Workbench & Accessibility Suite", () => {
     document.documentElement.setAttribute("data-theme", "daylight");
   });
 
-  it("renders mute-safe Click-1 workbench as scripted illustrative trace without camera prompt", async () => {
+  it("renders mute-safe Click-1 workbench with real recorded mouth-ROI strip without camera prompt", async () => {
     const getUserMedia = vi.fn();
     Object.defineProperty(navigator, "mediaDevices", {
       configurable: true,
@@ -138,13 +138,19 @@ describe("Say It My Way Workbench & Accessibility Suite", () => {
       })
     ).toBeInTheDocument();
 
-    expect(screen.getByRole("radio", { name: "Chair & heel discomfort" })).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "Don't forget a jacket" })).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: "A case our system got wrong" })).toBeInTheDocument();
-    expect(screen.getByText("Scripted illustrative trace")).toBeInTheDocument();
+    expect(screen.getByText(/Recorded real capture/i)).toBeInTheDocument();
     expect(screen.getByText("Negation polarity guard active")).toBeInTheDocument();
+    expect(
+      screen.getByAltText(/Chronological 6-frame lower-face mouth ROI strip/i)
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Technical details \(Gemini models, calibrated scores/i)
+    ).toBeInTheDocument();
 
     await waitFor(() => {
-      expect(screen.queryByText(/Scripted illustrative fixture/i)).not.toBeInTheDocument();
+      expect(screen.getByText(/CREMA-D Actor 1004/i)).toBeInTheDocument();
     });
     expect(getUserMedia).not.toHaveBeenCalled();
   });
@@ -154,9 +160,8 @@ describe("Say It My Way Workbench & Accessibility Suite", () => {
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.queryByText(/Scripted illustrative fixture/i)).not.toBeInTheDocument();
+      expect(screen.getByText("Voicing locked until speaker confirms")).toBeInTheDocument();
     });
-    expect(screen.getByText("Voicing locked until speaker confirms")).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: /Play confirmed Gemini voice/i })
     ).not.toBeInTheDocument();
@@ -166,7 +171,8 @@ describe("Say It My Way Workbench & Accessibility Suite", () => {
 
     for (const s of FALLBACK_SCENARIOS) {
       expect(s.precomputed_analysis.decision_gate.auto_voice_allowed).toBe(false);
-      expect(s.precomputed_analysis.source).toBe("scripted_illustrative_trace");
+      expect(s.precomputed_analysis.source).toBe("recorded_real_capture");
+      expect(Boolean(s.mouth_strip_jpeg_b64)).toBe(true);
     }
   });
 
@@ -179,7 +185,7 @@ describe("Say It My Way Workbench & Accessibility Suite", () => {
     render(<App />);
 
     const option1 = screen.getByRole("button", {
-      name: /Don't move my chair, my heel hurts\./i,
+      name: /Don't forget a jacket\./i,
     });
     await user.click(option1);
 
@@ -237,7 +243,7 @@ describe("Say It My Way Workbench & Accessibility Suite", () => {
     expect(screen.queryByText(/Live Gemini API check completed/i)).not.toBeInTheDocument();
 
     await user.click(
-      screen.getByRole("button", { name: /Don't move my chair, my heel hurts\./i })
+      screen.getByRole("button", { name: /Don't forget a jacket\./i })
     );
     await waitFor(() => {
       expect(
@@ -269,7 +275,7 @@ describe("Say It My Way Workbench & Accessibility Suite", () => {
 
     // Focus inside the confirmation deck -> pressing "1" DOES confirm Option 1
     const option1 = screen.getByRole("button", {
-      name: /Don't move my chair, my heel hurts\./i,
+      name: /Don't forget a jacket\./i,
     });
     act(() => {
       option1.focus();
@@ -297,7 +303,7 @@ describe("Say It My Way Workbench & Accessibility Suite", () => {
       screen.getByRole("button", { name: /None of these: ask one yes or no question/i })
     );
     expect(
-      screen.getByText("Are you asking us NOT to move your chair right now?")
+      screen.getByText("Did you say 'Don't forget a jacket'?")
     ).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Yes" }));
@@ -310,7 +316,7 @@ describe("Say It My Way Workbench & Accessibility Suite", () => {
 
     expect(screen.getByText("Voicing locked until speaker confirms")).toBeInTheDocument();
     const newCard = screen.getByRole("button", {
-      name: /Please leave my chair where it is\./i,
+      name: /Please bring a jacket with you\./i,
     });
     await user.click(newCard);
 
@@ -334,13 +340,13 @@ describe("Say It My Way Workbench & Accessibility Suite", () => {
       screen.getByText("Honest articulatory limit: /p, b, m/ bilabial homophenes")
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: /Pass the mat, please\./i })
+      screen.getByRole("button", { name: /bin blue by m one please/i })
     ).toBeInTheDocument();
     // P2 routing_action = binary_yes_no_first auto-opens the binary repair panel
     expect(screen.getByText("One-turn binary repair question")).toBeInTheDocument();
   });
 
-  it("posts real scenario WAV and 30-FPS kinematics to /api/analyze on 'Run live Gemini API check'", async () => {
+  it("posts real WAV, real 6-frame mouth-ROI strip, and zero hints to /api/analyze on 'Run live Gemini API check'", async () => {
     const user = userEvent.setup();
     const onAnalyze = vi.fn();
     mockDefaultFetch({ onAnalyze });
@@ -354,7 +360,10 @@ describe("Say It My Way Workbench & Accessibility Suite", () => {
     expect(onAnalyze).toHaveBeenCalledWith(
       expect.objectContaining({
         audio_mime_type: "audio/wav",
-        scenario_id: "chair_heel_negation",
+        mouth_strip_jpeg_b64: expect.any(String),
+        audio_only_hint: null,
+        scenario_id: null,
+        include_audio_baseline: true,
       })
     );
     expect(
@@ -375,7 +384,8 @@ describe("Say It My Way Workbench & Accessibility Suite", () => {
     expect(screen.getByText("Raw participant audio files committed")).toBeInTheDocument();
     expect(screen.queryByText("Raw patient files committed")).not.toBeInTheDocument();
     expect(screen.getByText(/Rudzicz, F\., Namasivayam/i)).toBeInTheDocument();
-    expect(screen.getByText(/CREMA-D/i)).toBeInTheDocument();
+    expect(screen.getByText(/Cooke, M\., Barker/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/CREMA-D/i).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(/Strictly non-clinical/i)).toBeInTheDocument();
 
     await user.click(screen.getByRole("radio", { name: "Worst-case stress text" }));
@@ -425,7 +435,7 @@ describe("Say It My Way Workbench & Accessibility Suite", () => {
 
     // Explicitly focus Option 2, then trigger 600 ms head-nod dwell -> confirms Option 2!
     const option2 = screen.getByRole("button", {
-      name: /Don't move me yet, wait a minute\./i,
+      name: /Do forget a jacket\./i,
     });
     fireEvent.focus(option2);
     await user.click(screen.getByRole("button", { name: /Simulate head nod \(600 ms\)/i }));
