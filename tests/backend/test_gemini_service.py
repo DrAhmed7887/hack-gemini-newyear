@@ -236,3 +236,65 @@ def test_free_tier_fallback_cascades_on_429_quota_exhaustion() -> None:
     assert called_models == ["gemini-helium", "gemini-3.5-flash-lite", "gemini-3.5-flash-lite"]
 
 
+def test_free_tier_fallback_cascades_immediately_on_timeout_with_cooldown() -> None:
+    from backend.config import Settings
+    from backend.gemini_service import GeminiService
+    from backend.schemas import AnalyzeRequest, KinematicsPayload
+
+    called_models: list[str] = []
+
+    class FakeAPITimeoutError(Exception):
+        pass
+
+    class FakeInteractions:
+        def create(self, *, model: str, **kwargs: object) -> object:
+            called_models.append(model)
+            if model == "gemini-helium":
+                raise FakeAPITimeoutError("Request timed out.")
+            return SimpleNamespace(
+                output_text=(
+                    '{"candidates": ['
+                    '{"id": "cand_1", "rank": 1, "text": "Don\'t forget a jacket.", "viseme_match_note": "Labiodental /f/."},'
+                    '{"id": "cand_2", "rank": 2, "text": "Don\'t forget a packet.", "viseme_match_note": "Bilabial /p/."},'
+                    '{"id": "cand_3", "rank": 3, "text": "Please forget a jacket.", "viseme_match_note": "Affirmative contrast."}'
+                    '], "viseme_rationale": "Fast timeout fallback.", "binary_repair_question": "Did you say don\'t?"}'
+                )
+            )
+
+    class FakeDecisions:
+        def create(self, **kwargs: object) -> object:
+            return SimpleNamespace(
+                answers={
+                    "lip_audio_conflict": SimpleNamespace(noul=0.42, confidence=0.58),
+                    "negation_flip_risk": SimpleNamespace(noul=0.89, confidence=0.89),
+                    "routing_action": SimpleNamespace(
+                        choice="confirm_3_cards",
+                        confidence=0.77,
+                        probabilities={
+                            "confirm_3_cards": 0.77,
+                            "highlight_negation_guard": 0.12,
+                            "binary_yes_no_first": 0.11,
+                        },
+                    ),
+                }
+            )
+
+    fake_client = SimpleNamespace(interactions=FakeInteractions(), decisions=FakeDecisions())
+    settings = Settings(gemini_api_key="test-key", gemini_model="gemini-helium")
+    svc = GeminiService(
+        settings,
+        client=fake_client,
+        retry_base_delay_s=0.0,
+        retry_max_jitter_s=0.0,
+        sleep_fn=lambda _: None,
+    )
+    res1 = svc.analyze(AnalyzeRequest(kinematics=KinematicsPayload(fps=30, frame_count=30)))
+    assert res1.model_used == "gemini-3.5-flash-lite"
+    assert called_models == ["gemini-helium", "gemini-3.5-flash-lite"]
+
+    res2 = svc.analyze(AnalyzeRequest(kinematics=KinematicsPayload(fps=30, frame_count=30)))
+    assert res2.model_used == "gemini-3.5-flash-lite"
+    assert called_models == ["gemini-helium", "gemini-3.5-flash-lite", "gemini-3.5-flash-lite"]
+
+
+

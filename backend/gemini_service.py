@@ -261,6 +261,12 @@ def _is_retryable_error(exc: Exception) -> bool:
     )
 
 
+def _is_timeout_error(exc: Exception) -> bool:
+    """Detect upstream request timeouts so primary model stalls cascade immediately."""
+    msg = str(exc).lower()
+    return "timed out" in msg or "timeout" in type(exc).__name__.lower()
+
+
 def _is_daily_quota_exhausted(exc: Exception) -> bool:
     """Detect daily Free-Tier RPD exhaustion where retrying the same model cannot recover immediately."""
     msg = str(exc).lower()
@@ -454,7 +460,7 @@ class GeminiService:
         elif settings.gemini_api_key:
             self._client = genai.Client(
                 api_key=settings.gemini_api_key,
-                http_options={"api_version": settings.api_version, "timeout": 30_000},
+                http_options={"api_version": settings.api_version, "timeout": 15_000},
             )
             _disable_sdk_long_retry_sleep(self._client)
         else:
@@ -504,6 +510,10 @@ class GeminiService:
                             with self._cooldown_lock:
                                 self._model_cooldown_until[model_name] = time.monotonic() + 1800.0
                             raise
+                        if _is_timeout_error(first_exc):
+                            with self._cooldown_lock:
+                                self._model_cooldown_until[model_name] = time.monotonic() + 300.0
+                            raise
                         if not _is_retryable_error(first_exc):
                             raise
                         delay = self._retry_base_delay_s + random.uniform(0.0, self._retry_max_jitter_s)
@@ -520,6 +530,9 @@ class GeminiService:
                 if _is_daily_quota_exhausted(exc):
                     with self._cooldown_lock:
                         self._model_cooldown_until[model_name] = time.monotonic() + 1800.0
+                elif _is_timeout_error(exc) and has_next:
+                    with self._cooldown_lock:
+                        self._model_cooldown_until[model_name] = time.monotonic() + 300.0
                 if not _is_retryable_error(exc) or not has_next:
                     raise
         assert last_exc is not None
