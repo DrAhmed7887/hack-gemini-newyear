@@ -20,6 +20,9 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
+  "mediapipe>=0.10.14",
+  "opencv-python-headless>=4.10.0",
+  "pillow>=10.0.0",
   "pytest>=8.0.0",
   "pytest-asyncio>=0.25.0",
   "pytest-cov>=6.0.0",
