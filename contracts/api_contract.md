@@ -5,7 +5,7 @@ All `/swarm` workers (`backend-builder`, `frontend-builder`, `eval-builder`) MUS
 ## 1. Directory Ownership (Strict Zero-Overlap)
 
 - **Root shared files (Coordinator only — workers do NOT edit):**
-  - `SPEC.md`, `DESIGN.md`, `RULES_AUDIT.md`, `TOOLS_AND_RULES_COMPLIANCE.md`, `G0_IDEAS.md`, `.gitignore`, `.env.example`, `THIRD_PARTY_NOTICES.md`, `contracts/api_contract.md`, `docs/**`
+  - `SPEC.md`, `DESIGN.md`, `.gitignore`, `.env.example`, `THIRD_PARTY_NOTICES.md`, `contracts/api_contract.md`, `docs/**`
 - **`backend-builder` owns exclusively:**
   - `backend/**`
   - `tests/backend/**`
