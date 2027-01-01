@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import deque
+import ipaddress
 import json
 from pathlib import Path
 import threading
@@ -173,13 +174,25 @@ class PerIPRateLimiter:
             return True, None
 
 
+def _is_internal_proxy_ip(candidate: str) -> bool:
+    """Return True if candidate is an RFC1918/loopback/link-local internal ingress hop."""
+    try:
+        addr = ipaddress.ip_address(candidate)
+    except ValueError:
+        return False
+    return addr.is_private or addr.is_loopback or addr.is_link_local
+
+
 def _client_ip(request: Request, *, trust_proxy_headers: bool = False) -> str:
-    """Resolve client IP safely: ignore XFF by default; behind Cloud Run LB take the last hop."""
+    """Resolve client IP safely: ignore XFF by default; behind Cloud Run / HF LB take last external hop."""
     if trust_proxy_headers:
         forwarded = request.headers.get("x-forwarded-for", "").strip()
         if forwarded:
             hops = [part.strip() for part in forwarded.split(",") if part.strip()]
             if hops:
+                for hop in reversed(hops):
+                    if not _is_internal_proxy_ip(hop):
+                        return hop
                 return hops[-1]
     if request.client and request.client.host:
         return request.client.host
