@@ -72,7 +72,7 @@ def test_call_with_backoff_raises_after_max_retries() -> None:
     assert len(sleeps) == 2
 
 
-def test_live_session_quota_guard_enforces_rpm_and_rpd_sliding_windows() -> None:
+def test_webrtc_session_quota_guard_enforces_rpm_and_rpd_sliding_windows() -> None:
     now = [10_000.0]
     guard = LiveSessionQuotaGuard(max_rpd=6, max_rpm=5, clock=lambda: now[0])
     assert guard.remaining_today() == 6

@@ -6,11 +6,13 @@ import base64
 import pytest
 
 from backend.config import (
+    DEFAULT_CORS_ALLOWED_ORIGINS,
     Settings,
     decode_keychain_secret,
     load_gemini_api_key,
     load_settings,
     normalize_model_name,
+    parse_cors_origins,
 )
 
 
@@ -103,3 +105,13 @@ def test_settings_repr_redacts_secrets_and_validates_invariants(monkeypatch: pyt
         Settings(gemini_api_key="", live_max_rpd=-1)
     with pytest.raises(ValueError):
         Settings(gemini_api_key="", live_max_rpm=0)
+
+
+def test_parse_cors_origins_defaults_and_blocks_wildcard() -> None:
+    assert parse_cors_origins(None) == DEFAULT_CORS_ALLOWED_ORIGINS
+    assert parse_cors_origins("*") == DEFAULT_CORS_ALLOWED_ORIGINS
+    assert parse_cors_origins("https://sayitmyway.example, *, http://localhost:5173") == (
+        "https://sayitmyway.example",
+        "http://localhost:5173",
+    )
+
