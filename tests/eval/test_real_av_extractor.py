@@ -218,3 +218,28 @@ def test_b2_and_b3_prompts_contain_zero_cremad_target_words() -> None:
         leaked = tokens & forbidden_cremad_words
         assert not leaked, f"{prompt_name} leaked CREMA-D target words: {sorted(leaked)}"
 
+
+def test_production_prompt_contains_zero_cremad_or_grid_slot_vocabulary() -> None:
+    """Verify production SYSTEM_PROMPT_NON_CLINICAL_REPAIR has zero CREMA-D or GRID slot cheat-sheet words."""
+    import re
+    from backend.gemini_service import SYSTEM_PROMPT_NON_CLINICAL_REPAIR
+
+    forbidden_prod_words = {
+        "forget",
+        "jacket",
+        "airplane",
+        "bin",
+        "lay",
+        "blue",
+        "green",
+        "white",
+        "soon",
+    }
+    tokens = {
+        w.replace("'", "")
+        for w in re.findall(r"[A-Za-z']+", SYSTEM_PROMPT_NON_CLINICAL_REPAIR.lower())
+    }
+    leaked = tokens & forbidden_prod_words
+    assert not leaked, f"Production prompt leaked corpus words: {sorted(leaked)}"
+
+

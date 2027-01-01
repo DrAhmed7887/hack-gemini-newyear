@@ -38,38 +38,38 @@ token verified against server-issued candidates.
 
 ## How the Gemini API powers the runtime
 
-*(Official submission Gemini API write-up: 235 words, within the 150 to 300
+*(Official submission Gemini API write-up: 246 words, within the 150 to 300
 word limit.)*
 
 `Say It My Way` runs end to end on the official Google GenAI SDKs
 (`google-genai >= 3.11.0` in Python and `@google/genai >= 3.11.0` in TypeScript)
-pinned to `api_version="v1beta"` with `store=False` on every API interaction.
-Because continuous Live API video streams at 1 FPS, browser WebAssembly runs
+pinned to `api_version="v1beta"`, enforcing `store=False` on every
+`interactions.create` call and ephemeral Live session config. Because continuous
+Live API video streams at 1 FPS, browser WebAssembly runs
 `@mediapipe/tasks-vision` `FaceLandmarker` locally at 25 to 60 FPS to capture
 bilabial lip seals (`mouthClose`), lip rounding (`mouthPucker`), jaw aperture, a
 privacy-cropped six-frame mouth-ROI strip (three keyframes on live webcam push),
 and lateral head-shake negation cues.
 
 First, `POST /api/analyze` sends the 16 kHz audio waveform, optional mouth-ROI
-strip, and kinematic summary to `models/gemini-helium` (with automatic Free-Tier
-`429` circuit-breaker fallback to `models/gemini-3.5-flash-lite`) using JSON
-Schema structured output to produce three ranked everyday candidate phrases, a
-viseme rationale, a binary yes/no repair question, and an `HMAC-SHA256` signed
-`candidate_set_token`. Second, `models/gemini-decision-2` evaluates audio,
-mouth-ROI strip, and kinematics to score `lip_audio_conflict` (`noul`),
-`negation_flip_risk` (`noul`), and `routing_action` (`choice`) in one parallel
-pass with zero output tokens. Third, when a speaker selects **None of these**,
-`POST /api/live-session` verifies `candidate_set_token` and mints an
-interaction-scoped ephemeral token (`auth_tokens/...`) for `models/gemini-live-1`
-audio-only WebRTC 1-turn repair (`InteractionWebRTCTransport`), backed by a
-20-RPD sliding-window guard and `/api/repair-turn` fallback. Fourth,
-`POST /api/confirm` verifies membership in `candidate_set_token` and issues a
+strip, and kinematic summary to `models/gemini-helium` (with Free-Tier `429` or
+15s timeout fallback to `models/gemini-3.5-flash-lite` and
+`models/gemini-4-hydrogen`) using JSON Schema structured output to produce three
+ranked candidate phrases, a viseme rationale, a binary yes/no repair question,
+and an `HMAC-SHA256` signed `candidate_set_token`, alongside a live audio-only
+baseline via `models/gemini-transcribe-1`. Second, `models/gemini-decision-2`
+scores `lip_audio_conflict` (`noul`), `negation_flip_risk` (`noul`), and
+`routing_action` (`choice`) with zero output tokens. Third, when a speaker opens
+**None of these** and clicks **Try live voice repair**, `POST /api/live-session`
+verifies `candidate_set_token` and mints an ephemeral `auth_token` for
+`models/gemini-live-1` audio-only WebRTC repair (`18-RPD` global / `5-RPD`
+per-IP guard, `/api/repair-turn` fallback). Fourth, `POST /api/confirm` mints a
 single-use `jti` token required by `POST /api/voice-confirmed` before calling
-`models/gemini-3.8-flash-lite-tts`, streaming unmodified `audio/wav` bytes with
-SynthID watermarks intact. Open-source packages (`React 19`, `Vite`, `FastAPI`,
-`@mediapipe/tasks-vision`) and benchmark corpora (`CREMA-D`, ODbL v1.0; `GRID`,
-CC BY 4.0; `TORGO`, Rudzicz et al. 2012) are disclosed in
-`THIRD_PARTY_NOTICES.md`.
+`models/gemini-3.8-flash-lite-tts` (fallback `gemini-3.8-flash-tts`) with
+SynthID intact. Disclosures: `React 19`, `Vite`, `Tailwind`, `FastAPI`,
+`@mediapipe/tasks-vision`, `CREMA-D` (ODbL v1.0), `GRID` (CC BY 4.0), `TORGO`
+(Rudzicz et al., 2012), Google Antigravity, Playwright, FFmpeg, and
+`gemini-3.8-flash-tts` narration (`THIRD_PARTY_NOTICES.md`).
 
 ## Architecture
 
@@ -90,26 +90,33 @@ flowchart LR
     UI -->|"Single-Use HMAC jti Token"| T["gemini-3.8-flash-lite-tts<br/>(SynthID Intact) + Original Audio"]
 ```
 
-## Target-blind 4-arm offline benchmarks (`eval/`)
+## Controlled 4-arm offline benchmarks (`eval/`)
 
-We evaluate `Say It My Way` across two target-blind 4-arm offline benchmarks
-with strict out-of-fold (`OOF`) threshold calibration and zero raw participant
-media files committed to Git:
+We evaluate `Say It My Way` across two controlled 4-arm offline benchmarks with
+strict out-of-fold (`OOF`) threshold selection, zero `TORGO` media committed
+anywhere, and zero standalone `.wav` or `.mp4` files in Git (only five licensed,
+noise-mixed `CREMA-D` ODbL v1.0 and `GRID` CC BY 4.0 base64 starter excerpts are
+embedded for Click-1 replay):
 
 ### Track-B primary real audio-visual benchmark (`CREMA-D` + `GRID`, `n=48`, 8 verified disjoint speakers)
 
 Track-B (`eval/real_av_extractor.py` and `eval/run_track_b_av_ablation.py`)
 evaluates `48` real RGB video utterances (`24` everyday sentences at `29.97` FPS
-from `CREMA-D` actors `1001..1004`, Cao et al. 2014, `ODbL v1.0`, plus `24`
-minimal-pair commands at `25` FPS from `GRID` speakers `s2..s5`, Cooke et al.
-2006, `CC BY 4.0`, Zenodo `3625687`) under deterministic speech-band room noise
-(`+0.5 dB` SNR, `1750 Hz` roll-off) using **8-fold Leave-One-Speaker-Out
-(`LOSO`) cross-validation (`0.0%` speaker overlap)** with MediaPipe
-`FaceLandmarker` detecting faces across all `48/48` video clips. `Arm B1` runs
-off-the-shelf zero-prompt `gemini-transcribe-1`, while `Arm B2` (audio-only) and
-`Arm B3` (audio + 6-frame lower-face mouth-ROI strip + 25-to-30-FPS MediaPipe
-kinematics) run on the **exact same** `gemini-3.5-flash-lite` model, JSON
-schema, and zero-corpus-word domain prompt (`test_b2_and_b3_prompts_contain_zero_cremad_target_words`):
+from `CREMA-D` actors `1001..1004`, Cao et al. 2014, `ODbL v1.0`, where the 4
+disjoint actors speak the same 6 everyday sentences yielding `24/48` cross-fold
+sentence overlap, plus `24` unique minimal-pair commands at `25` FPS from `GRID`
+speakers `s2..s5`, Cooke et al. 2006, `CC BY 4.0`, Zenodo `3625687`) under
+deterministic speech-band room noise (`+0.5 dB` SNR, `1750 Hz` roll-off) using
+**8-fold Leave-One-Speaker-Out (`LOSO`) cross-validation (`0.0%` speaker
+overlap)** with MediaPipe `FaceLandmarker` detecting faces across all `48/48`
+video clips. `Arm B1` runs off-the-shelf zero-prompt `gemini-transcribe-1`,
+while `Arm B2` (audio-only) and `Arm B3` (audio + 6-frame lower-face mouth-ROI
+strip + 25-to-30-FPS MediaPipe kinematics) run on the **exact same**
+`gemini-3.5-flash-lite` model, JSON schema, and shared domain prompt (containing
+zero `CREMA-D` target words per `test_b2_and_b3_prompts_contain_zero_cremad_target_words`,
+plus the standard 6-slot `GRID` command grammar shared identically across `B2`
+and `B3` to isolate the paired visual contribution; the live production
+`/api/analyze` prompt contains neither corpus vocabulary):
 
 - **3-card recall vs Rank-1 WER trade-off:** Adding the 6-frame mouth strip and
   kinematics directionally lifts overall `Recall@3` from `14.6%` (`7/48`) to
@@ -207,7 +214,8 @@ the verification suites:
   the server-signed `candidate_set_token`, and `POST /api/voice-confirmed`
   requires a single-use (`jti`), short-lived (`<= 300s`) `HMAC-SHA256` speaker
   confirmation token (`HTTP 403` otherwise).
-- **Privacy and provenance:** Runtime Gemini API calls enforce `store=False`,
-  browser landmarks run locally while short audio and optional mouth crops are
-  processed by the Gemini API Free Tier on explicit submission, `Stop` stops and
-  removes media tracks, and live TTS outputs preserve **SynthID** watermarks.
+- **Privacy and provenance:** Every `interactions.create` call and ephemeral
+  Live session config enforces `store=False`, browser landmarks run locally
+  while short audio and optional mouth crops are processed by the Gemini API
+  Free Tier on explicit submission, `Stop` stops and removes media tracks, and
+  live TTS outputs preserve **SynthID** watermarks.

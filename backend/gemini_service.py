@@ -56,8 +56,6 @@ SYSTEM_PROMPT_NON_CLINICAL_REPAIR = (
     "- Complete bilabial lip seal (mouth_close >= 0.35, low lip_aperture) supports /p, b, m/ consonants (as in 'pack', 'book', 'map'). "
     "- Upper teeth on lower lip without complete seal supports labiodental /f, v/ (as in 'fish', 'van'). "
     "- Strong lip rounding supports /w, u, o/ (as in 'water', 'moon', 'road'). "
-    "- Note: the clip may be an everyday conversational English sentence OR a 6-word spoken command "
-    "(<bin|lay|place|set> <blue|green|red|white> <at|by|in|with> <letter a-z except w> <zero..nine> <again|now|please|soon>). "
     "NEVER assume a dropped-negation guess is safe when lip movement, soft nasal/alveolar onset, or head-shake "
     "suggests negation or refusal. "
     "When bilabial stops (/p, b, m/) are visually indistinguishable, surface the distinct plausible "
