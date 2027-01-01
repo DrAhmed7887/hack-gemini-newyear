@@ -432,42 +432,62 @@ export function SandboxView({
               timelineBus={timelineBus}
             />
 
-            {/* Intercepted Red Overwrite Box */}
-            <div
-              className="rounded-lg p-4 space-y-2"
-              style={{
-                backgroundColor: "var(--state-overwrite-bg)",
-                borderLeft: "4px solid var(--state-overwrite-border)",
-                borderTop: "1px solid var(--state-overwrite-border)",
-                borderRight: "1px solid var(--state-overwrite-border)",
-                borderBottom: "1px solid var(--state-overwrite-border)",
-              }}
-            >
-              <div
-                className="flex items-center gap-2 type-sm font-semibold"
-                style={{ color: "var(--state-overwrite-text)" }}
-              >
-                <AlertTriangle size={16} aria-hidden="true" />
-                <span>Silent overwrite intercepted</span>
-              </div>
-              <p
-                className="type-heading m-0 break-words"
-                style={{ color: "var(--state-overwrite-text)" }}
-              >
-                “
-                {activeAnalysis.live_audio_baseline_transcript ||
-                  scenario.audio_only_baseline.transcript}
-                ”
-              </p>
-              <p className="type-sm m-0" style={{ color: "var(--text-primary)" }}>
-                Speaker meant: “{scenario.intended_meaning}”
-              </p>
-              {activeAnalysis.live_audio_baseline_transcript && (
-                <p className="type-sm m-0" style={{ color: "var(--text-muted)" }}>
-                  Live audio-only transcript returned by gemini-transcribe-1 (0 visual frames)
-                </p>
-              )}
-            </div>
+            {/* Intercepted Red Overwrite Box (or Amber Unconfirmed Commit when live top-1 matches words) */}
+            {(() => {
+              const displayedTranscript =
+                activeAnalysis.live_audio_baseline_transcript ||
+                scenario.audio_only_baseline.transcript;
+              const norm = (text: string) =>
+                text
+                  .toLowerCase()
+                  .replace(/[^a-z0-9']+/g, " ")
+                  .trim();
+              const isExactWordMatch = norm(displayedTranscript) === norm(scenario.intended_meaning);
+              const borderVar = isExactWordMatch
+                ? "var(--state-gate-border)"
+                : "var(--state-overwrite-border)";
+              const bgVar = isExactWordMatch
+                ? "var(--state-gate-bg)"
+                : "var(--state-overwrite-bg)";
+              const textVar = isExactWordMatch
+                ? "var(--state-gate-text)"
+                : "var(--state-overwrite-text)";
+              const badgeText = isExactWordMatch
+                ? "Unconfirmed top-1 commit (no speaker check)"
+                : "Silent overwrite intercepted";
+
+              return (
+                <div
+                  className="rounded-lg p-4 space-y-2"
+                  style={{
+                    backgroundColor: bgVar,
+                    borderLeft: `4px solid ${borderVar}`,
+                    borderTop: `1px solid ${borderVar}`,
+                    borderRight: `1px solid ${borderVar}`,
+                    borderBottom: `1px solid ${borderVar}`,
+                  }}
+                >
+                  <div
+                    className="flex items-center gap-2 type-sm font-semibold"
+                    style={{ color: textVar }}
+                  >
+                    <AlertTriangle size={16} aria-hidden="true" />
+                    <span>{badgeText}</span>
+                  </div>
+                  <p className="type-heading m-0 break-words" style={{ color: textVar }}>
+                    “{displayedTranscript}”
+                  </p>
+                  <p className="type-sm m-0" style={{ color: "var(--text-primary)" }}>
+                    Speaker meant: “{scenario.intended_meaning}”
+                  </p>
+                  {activeAnalysis.live_audio_baseline_transcript && (
+                    <p className="type-sm m-0" style={{ color: "var(--text-muted)" }}>
+                      Live audio-only transcript returned by gemini-transcribe-1 (0 visual frames)
+                    </p>
+                  )}
+                </div>
+              );
+            })()}
           </div>
 
           <div
