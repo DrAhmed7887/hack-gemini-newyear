@@ -24,6 +24,7 @@ from google import genai
 from google.genai import errors as genai_errors
 
 from backend.config import Settings
+from backend.confirmation import mint_candidate_set_token
 from backend.demo_scenarios import get_starter_scenarios, synthesize_speech_like_wav_b64
 from backend.kinematics import build_kinematic_prompt_summary
 from backend.schemas import (
@@ -518,12 +519,20 @@ class GeminiService:
         if req.scenario_id:
             for sc in get_starter_scenarios():
                 if sc.id == req.scenario_id:
+                    cand_token, _ = mint_candidate_set_token(
+                        secret=self.settings.confirmation_hmac_secret,
+                        session_nonce=session_nonce,
+                        candidates=sc.precomputed_analysis.candidates,
+                        binary_repair_question=sc.precomputed_analysis.binary_repair_question,
+                        ttl_seconds=self.settings.confirmation_ttl_seconds,
+                    )
                     return sc.precomputed_analysis.model_copy(
                         update={
                             "session_nonce": session_nonce,
                             "source": "deterministic_fallback",
-                            "model_used": self.settings.gemini_model,
-                            "decision_model_used": self.settings.decision_model,
+                            "model_used": "deterministic-fallback",
+                            "decision_model_used": "deterministic-fallback",
+                            "candidate_set_token": cand_token,
                             "latency_ms": elapsed_ms,
                         }
                     )
@@ -596,11 +605,18 @@ class GeminiService:
             }
             question = f"Did you mean: {cands[0].text}"
 
+        cand_token, _ = mint_candidate_set_token(
+            secret=self.settings.confirmation_hmac_secret,
+            session_nonce=session_nonce,
+            candidates=cands,
+            binary_repair_question=question,
+            ttl_seconds=self.settings.confirmation_ttl_seconds,
+        )
         return AnalysisResult(
             session_nonce=session_nonce,
             source="deterministic_fallback",
-            model_used=self.settings.gemini_model,
-            decision_model_used=self.settings.decision_model,
+            model_used="deterministic-fallback",
+            decision_model_used="deterministic-fallback",
             candidates=cands,
             viseme_rationale=(
                 f"Analyzed 30-FPS kinematics ({kin.bilabial_closure_count} bilabial closures, "
@@ -617,6 +633,7 @@ class GeminiService:
                 ),
                 auto_voice_allowed=False,
             ),
+            candidate_set_token=cand_token,
             latency_ms=elapsed_ms,
         )
 
@@ -748,6 +765,13 @@ class GeminiService:
         }
         routing_probs = {str(k): _clamp_unit(v) for k, v in raw_probs.items()}
 
+        cand_token, _ = mint_candidate_set_token(
+            secret=self.settings.confirmation_hmac_secret,
+            session_nonce=session_nonce,
+            candidates=candidates,
+            binary_repair_question=binary_repair_question,
+            ttl_seconds=self.settings.confirmation_ttl_seconds,
+        )
         elapsed_ms = int((time.monotonic() - t0) * 1000)
         return AnalysisResult(
             session_nonce=session_nonce,
@@ -767,6 +791,7 @@ class GeminiService:
                 ),
                 auto_voice_allowed=False,
             ),
+            candidate_set_token=cand_token,
             latency_ms=elapsed_ms,
         )
 
@@ -787,10 +812,9 @@ class GeminiService:
             return VoiceConfirmedResponse(
                 audio_wav_b64=wav_b64,
                 mime_type="audio/wav",
-                model_used=self.settings.tts_model,
-                provenance_label=(
-                    "AI-voiced via Gemini (SynthID watermark preserved) · Speaker-confirmed"
-                ),
+                model_used="synthetic-tone-fallback",
+                source="deterministic_fallback",
+                provenance_label="Offline synthetic tone preview (no Gemini TTS called)",
                 confirmed_text=req.confirmed_text,
                 latency_ms=elapsed_ms,
             )
@@ -820,6 +844,7 @@ class GeminiService:
             audio_wav_b64=audio_b64,
             mime_type=mime_type,
             model_used=actual_tts_model,
+            source="live_gemini_tts",
             provenance_label=(
                 "AI-voiced via Gemini (SynthID watermark preserved) · Speaker-confirmed"
             ),
@@ -827,8 +852,14 @@ class GeminiService:
             latency_ms=elapsed_ms,
         )
 
-    def create_live_session(self, req: LiveSessionRequest) -> LiveSessionResponse:
-        """Mint an ephemeral WebRTC auth_token for gemini-live-1 (`store=False`), with 20 RPD guard."""
+    def create_live_session(
+        self,
+        req: LiveSessionRequest,
+        *,
+        verified_question: str,
+        verified_candidates: list[str],
+    ) -> LiveSessionResponse:
+        """Mint an ephemeral WebRTC auth_token for gemini-live-1 (`store=False`) from verified server data."""
         if self._client is None:
             return LiveSessionResponse(
                 live_available=False,
@@ -851,10 +882,10 @@ class GeminiService:
                 fallback_endpoint="/api/repair-turn",
             )
 
-        candidates_block = "\n".join(f"- {c}" for c in req.prior_candidates) or "- (none)"
+        candidates_block = "\n".join(f"- {c}" for c in verified_candidates) or "- (none)"
         instruction = (
             f"{SYSTEM_PROMPT_LIVE_REPAIR}\n"
-            f"Binary question to ask: {req.binary_repair_question}\n"
+            f"Binary question to ask: {verified_question}\n"
             f"Prior candidates:\n{candidates_block}"
         )
 
@@ -944,11 +975,20 @@ class GeminiService:
                 prefix="rep",
                 fallback_texts=fallback_texts,
             )
+            followup = "Is option 1 the exact message you want me to voice?"
+            cand_token, _ = mint_candidate_set_token(
+                secret=self.settings.confirmation_hmac_secret,
+                session_nonce=req.session_nonce,
+                candidates=candidates,
+                binary_repair_question=followup,
+                ttl_seconds=self.settings.confirmation_ttl_seconds,
+            )
             return RepairTurnResponse(
                 session_nonce=req.session_nonce,
                 candidates=candidates,
-                followup_yes_no_question="Is option 1 the exact message you want me to voice?",
-                model_used=self.settings.gemini_model,
+                followup_yes_no_question=followup,
+                model_used="deterministic-fallback",
+                candidate_set_token=cand_token,
             )
 
         prompt_payload = {
@@ -989,9 +1029,17 @@ class GeminiService:
             parsed.get("followup_yes_no_question")
             or f"Is '{candidates[0].text}' the exact phrase you want voiced?"
         ).strip()
+        cand_token, _ = mint_candidate_set_token(
+            secret=self.settings.confirmation_hmac_secret,
+            session_nonce=req.session_nonce,
+            candidates=candidates,
+            binary_repair_question=followup,
+            ttl_seconds=self.settings.confirmation_ttl_seconds,
+        )
         return RepairTurnResponse(
             session_nonce=req.session_nonce,
             candidates=candidates,
             followup_yes_no_question=followup,
             model_used=actual_repair_model,
+            candidate_set_token=cand_token,
         )

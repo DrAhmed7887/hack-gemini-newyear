@@ -1,6 +1,6 @@
 """Five deterministic Click-1 starter scenarios with synthesized 16 kHz mono PCM WAV previews.
 
-Strictly everyday adult (18+) communication repair — zero clinical diagnosis or medical advice.
+Strictly everyday adult (18+) communication repair: zero clinical diagnosis or medical advice.
 """
 
 from __future__ import annotations
@@ -101,7 +101,7 @@ def synthesize_speech_like_wav_b64(
 
 @lru_cache(maxsize=1)
 def get_starter_scenarios() -> list[ScenarioItem]:
-    """Build and cache the 5 Click-1 starter scenarios matching contracts/api_contract.md."""
+    """Build and cache the 5 Click-1 scripted illustrative scenarios."""
     scenarios: list[ScenarioItem] = []
 
     # Scenario 1: Chair & heel discomfort (flagship negation flip guard)
@@ -142,17 +142,17 @@ def get_starter_scenarios() -> list[ScenarioItem]:
             ),
             precomputed_analysis=AnalysisResult(
                 session_nonce="demo_chair_heel_negation",
-                source="cached_verified_trace",
-                model_used="gemini-helium",
-                decision_model_used="gemini-decision-2",
+                source="scripted_illustrative_trace",
+                model_used="scripted-fixture",
+                decision_model_used="scripted-fixture",
                 candidates=[
                     CandidateItem(
                         id="cand_1",
                         rank=1,
                         text="Don't move my chair, my heel hurts.",
                         viseme_match_note=(
-                            "Head-shake negation + 140 ms bilabial seal on 'move' / 'my' + "
-                            "unrounded spread vowel on 'heel'."
+                            "Lateral head-shake negation + pre-bilabial nasal onset before shared "
+                            "140 ms /m/ seals on 'move' / 'my' + unrounded spread vowel on 'heel'."
                         ),
                     ),
                     CandidateItem(
@@ -173,8 +173,9 @@ def get_starter_scenarios() -> list[ScenarioItem]:
                     ),
                 ],
                 viseme_rationale=(
-                    "30-FPS landmarks captured a 140 ms bilabial seal and lateral head-shake "
-                    "oscillation that contradict an affirmative 'Move my chair' command."
+                    "'Move my chair' and 'Don't move my chair' share the same 140 ms bilabial /m/ "
+                    "seals on 'move' and 'my'; it is the lateral head-shake oscillation (headYaw) "
+                    "plus pre-bilabial nasal negation onset that contradicts the affirmative guess."
                 ),
                 binary_repair_question="Are you asking us NOT to move your chair right now?",
                 decision_gate=DecisionGateResult(
@@ -234,9 +235,9 @@ def get_starter_scenarios() -> list[ScenarioItem]:
             ),
             precomputed_analysis=AnalysisResult(
                 session_nonce="demo_water_not_coffee",
-                source="cached_verified_trace",
-                model_used="gemini-helium",
-                decision_model_used="gemini-decision-2",
+                source="scripted_illustrative_trace",
+                model_used="scripted-fixture",
+                decision_model_used="scripted-fixture",
                 candidates=[
                     CandidateItem(
                         id="cand_1",
@@ -326,9 +327,9 @@ def get_starter_scenarios() -> list[ScenarioItem]:
             ),
             precomputed_analysis=AnalysisResult(
                 session_nonce="demo_light_off_headshake",
-                source="cached_verified_trace",
-                model_used="gemini-helium",
-                decision_model_used="gemini-decision-2",
+                source="scripted_illustrative_trace",
+                model_used="scripted-fixture",
+                decision_model_used="scripted-fixture",
                 candidates=[
                     CandidateItem(
                         id="cand_1",
@@ -417,9 +418,9 @@ def get_starter_scenarios() -> list[ScenarioItem]:
             ),
             precomputed_analysis=AnalysisResult(
                 session_nonce="demo_too_loud_door",
-                source="cached_verified_trace",
-                model_used="gemini-helium",
-                decision_model_used="gemini-decision-2",
+                source="scripted_illustrative_trace",
+                model_used="scripted-fixture",
+                decision_model_used="scripted-fixture",
                 candidates=[
                     CandidateItem(
                         id="cand_1",
@@ -470,7 +471,7 @@ def get_starter_scenarios() -> list[ScenarioItem]:
         )
     )
 
-    # Scenario 5: Honesty limit case — intra-viseme bilabial /p, b, m/ ambiguity
+    # Scenario 5: Honesty limit case: intra-viseme bilabial /p, b, m/ ambiguity
     s5_windows = [(160, 290), (620, 740), (1080, 1220), (1540, 1660)]
     scenarios.append(
         ScenarioItem(
@@ -512,9 +513,9 @@ def get_starter_scenarios() -> list[ScenarioItem]:
             ),
             precomputed_analysis=AnalysisResult(
                 session_nonce="demo_bilabial_pill_bill_limit",
-                source="cached_verified_trace",
-                model_used="gemini-helium",
-                decision_model_used="gemini-decision-2",
+                source="scripted_illustrative_trace",
+                model_used="scripted-fixture",
+                decision_model_used="scripted-fixture",
                 candidates=[
                     CandidateItem(
                         id="cand_1",
@@ -545,7 +546,7 @@ def get_starter_scenarios() -> list[ScenarioItem]:
                 ],
                 viseme_rationale=(
                     "Honesty limit detected: 30-FPS lip closure confirms a bilabial consonant "
-                    "(/p, b, m/ — like 'pat vs bat vs mat'), but lips cannot see vocal-fold voicing "
+                    "(/p, b, m/, as in 'pat vs bat vs mat'), but lips cannot see vocal-fold voicing "
                     "or velum nasality. Rather than guessing silently, Say It My Way routes to "
                     "binary yes/no repair before voicing."
                 ),

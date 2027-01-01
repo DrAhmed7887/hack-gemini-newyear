@@ -73,7 +73,7 @@ def test_live_gemini_analyze_confirm_and_tts_pipeline() -> None:
     )
     assert blocked.status_code == 403
 
-    # 4. Mint confirmation token via /api/confirm
+    # 4. Mint confirmation token via /api/confirm using server-signed candidate_set_token
     chosen_text = analysis["candidates"][0]["text"]
     confirm_resp = client.post(
         "/api/confirm",
@@ -82,6 +82,7 @@ def test_live_gemini_analyze_confirm_and_tts_pipeline() -> None:
             "candidate_id": analysis["candidates"][0]["id"],
             "confirmed_text": chosen_text,
             "confirmation_method": "tap",
+            "candidate_set_token": analysis["candidate_set_token"],
         },
     )
     assert confirm_resp.status_code == 200
@@ -99,6 +100,7 @@ def test_live_gemini_analyze_confirm_and_tts_pipeline() -> None:
     )
     assert tts_resp.status_code == 200, tts_resp.text
     tts_data = tts_resp.json()
+    assert tts_data["source"] == "live_gemini_tts"
     assert tts_data["model_used"] in {settings.tts_model, "gemini-3.8-flash-tts"}
     assert "SynthID" in tts_data["provenance_label"]
 

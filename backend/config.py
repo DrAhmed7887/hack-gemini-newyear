@@ -1,4 +1,4 @@
-"""Configuration, safe key loading, and deprecated-model guards for Say It My Way.
+"""Configuration, safe key loading, CORS defaults, and deprecated-model guards for Say It My Way.
 
 100% Free-Tier Gemini v1beta defaults (`store=False`). Never logs or prints API keys.
 """
@@ -23,6 +23,15 @@ DEPRECATED_MODEL_SUBSTRINGS: tuple[str, ...] = (
     "gemini-3.8-live",
 )
 
+DEFAULT_CORS_ALLOWED_ORIGINS: tuple[str, ...] = (
+    "http://127.0.0.1:8000",
+    "http://localhost:8000",
+    "http://127.0.0.1:8011",
+    "http://localhost:8011",
+    "http://127.0.0.1:5173",
+    "http://localhost:5173",
+)
+
 KEYRING_SERVICE = "gemini-api"
 KEYRING_USERNAME = "api-key"
 
@@ -42,6 +51,14 @@ def normalize_model_name(model_name: str) -> str:
                 f"(matches forbidden pattern '{banned}')."
             )
     return cleaned
+
+
+def parse_cors_origins(raw: str | None) -> tuple[str, ...]:
+    """Parse comma-separated CORS origins, rejecting wildcard '*' in favor of explicit origins."""
+    if not raw or not raw.strip():
+        return DEFAULT_CORS_ALLOWED_ORIGINS
+    origins = tuple(item.strip() for item in raw.split(",") if item.strip() and item.strip() != "*")
+    return origins or DEFAULT_CORS_ALLOWED_ORIGINS
 
 
 def decode_keychain_secret(raw: str | None) -> str:
@@ -88,6 +105,7 @@ class Settings:
     confirmation_ttl_seconds: int = 300
     live_max_rpd: int = 18
     live_max_rpm: int = 5
+    cors_allowed_origins: tuple[str, ...] = DEFAULT_CORS_ALLOWED_ORIGINS
     api_version: str = API_VERSION
     store_policy: bool = STORE_POLICY
     port: int = 8000
@@ -145,5 +163,6 @@ def load_settings() -> Settings:
         confirmation_ttl_seconds=int(os.environ.get("CONFIRMATION_TTL_SECONDS", "300")),
         live_max_rpd=int(os.environ.get("GEMINI_LIVE_MAX_RPD", "18")),
         live_max_rpm=int(os.environ.get("GEMINI_LIVE_MAX_RPM", "5")),
+        cors_allowed_origins=parse_cors_origins(os.environ.get("CORS_ALLOWED_ORIGINS")),
         port=int(os.environ.get("PORT", "8000")),
     )
