@@ -179,6 +179,7 @@ export interface RepairTurnRequest {
   yes_no_answer: "yes" | "no";
   prior_candidates: string[];
   extra_hint: string | null;
+  candidate_set_token?: string;
 }
 
 export interface RepairTurnResponse {

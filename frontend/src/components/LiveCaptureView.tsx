@@ -676,6 +676,7 @@ export function LiveCaptureView({ pendingRepair }: LiveCaptureViewProps) {
           yes_no_answer: answer,
           prior_candidates: analysis.candidates.map((c) => c.text),
           extra_hint: roughHint.trim() || null,
+          candidate_set_token: analysis.candidate_set_token ?? "",
         });
         setAnalysis((prev) =>
           prev

@@ -573,14 +573,16 @@ def test_per_ip_rate_limiting_returns_429_for_mutating_and_webrtc_endpoints() ->
     )
 
     # Mutating /api/* 3 RPM limit on a separate IP
+    sc_mut = client.get("/api/scenarios").json()["scenarios"][1]["precomputed_analysis"]
     for _ in range(3):
         r = client.post(
             "/api/repair-turn",
             json={
-                "session_nonce": "sess_m",
-                "binary_repair_question": "Water?",
+                "session_nonce": sc_mut["session_nonce"],
+                "binary_repair_question": sc_mut["binary_repair_question"],
                 "yes_no_answer": "yes",
-                "prior_candidates": ["Water, not coffee."],
+                "prior_candidates": [c["text"] for c in sc_mut["candidates"]],
+                "candidate_set_token": sc_mut["candidate_set_token"],
             },
             headers={"X-Forwarded-For": "203.0.113.99"},
         )
@@ -588,10 +590,11 @@ def test_per_ip_rate_limiting_returns_429_for_mutating_and_webrtc_endpoints() ->
     r_429_mut = client.post(
         "/api/repair-turn",
         json={
-            "session_nonce": "sess_m",
-            "binary_repair_question": "Water?",
+            "session_nonce": sc_mut["session_nonce"],
+            "binary_repair_question": sc_mut["binary_repair_question"],
             "yes_no_answer": "yes",
-            "prior_candidates": ["Water, not coffee."],
+            "prior_candidates": [c["text"] for c in sc_mut["candidates"]],
+            "candidate_set_token": sc_mut["candidate_set_token"],
         },
         headers={"X-Forwarded-For": "203.0.113.99"},
     )
@@ -643,24 +646,34 @@ def test_body_size_middleware_returns_413_and_schema_enforces_field_caps() -> No
 def test_repair_turn_mocked_mints_new_candidate_set_token_usable_for_confirm() -> None:
     fake = FakeGeminiClient()
     client, _, _ = _build_test_client(fake_gemini=fake)
+    sc0 = client.get("/api/scenarios").json()["scenarios"][0]["precomputed_analysis"]
+
+    # Unsigned repair-turn is rejected with HTTP 403 (prevents minting candidate_set_token for arbitrary text)
+    unauth = client.post(
+        "/api/repair-turn",
+        json={
+            "session_nonce": sc0["session_nonce"],
+            "binary_repair_question": "Arbitrary?",
+            "yes_no_answer": "yes",
+            "prior_candidates": ["Arbitrary spoofed TTS text"],
+        },
+    )
+    assert unauth.status_code == 403
 
     resp = client.post(
         "/api/repair-turn",
         json={
-            "session_nonce": "sess_rep_1",
-            "binary_repair_question": "Are you asking us NOT to move your chair right now?",
+            "session_nonce": sc0["session_nonce"],
+            "binary_repair_question": sc0["binary_repair_question"],
             "yes_no_answer": "yes",
-            "prior_candidates": [
-                "Don't move my chair, my heel hurts.",
-                "Don't move me yet, wait a minute.",
-                "Move my chair closer, please.",
-            ],
+            "prior_candidates": [c["text"] for c in sc0["candidates"]],
             "extra_hint": None,
+            "candidate_set_token": sc0["candidate_set_token"],
         },
     )
     assert resp.status_code == 200
     data = resp.json()
-    assert data["session_nonce"] == "sess_rep_1"
+    assert data["session_nonce"] == sc0["session_nonce"]
     assert data["model_used"] == "gemini-helium"
     assert len(data["candidates"]) == 3
     assert [c["rank"] for c in data["candidates"]] == [1, 2, 3]
@@ -670,7 +683,7 @@ def test_repair_turn_mocked_mints_new_candidate_set_token_usable_for_confirm() -
     confirm = client.post(
         "/api/confirm",
         json={
-            "session_nonce": "sess_rep_1",
+            "session_nonce": sc0["session_nonce"],
             "candidate_id": data["candidates"][0]["id"],
             "confirmed_text": data["candidates"][0]["text"],
             "confirmation_method": "binary_repair_confirm",
@@ -681,13 +694,15 @@ def test_repair_turn_mocked_mints_new_candidate_set_token_usable_for_confirm() -
 
     # Offline fallback for "no" answer
     offline_client, _, _ = _build_test_client(fake_gemini=None, api_key="")
+    sc1 = offline_client.get("/api/scenarios").json()["scenarios"][1]["precomputed_analysis"]
     r_no = offline_client.post(
         "/api/repair-turn",
         json={
-            "session_nonce": "sess_rep_2",
-            "binary_repair_question": "Do you want coffee?",
+            "session_nonce": sc1["session_nonce"],
+            "binary_repair_question": sc1["binary_repair_question"],
             "yes_no_answer": "no",
-            "prior_candidates": ["Coffee, please.", "Water, not coffee.", "Tea, please."],
+            "prior_candidates": [c["text"] for c in sc1["candidates"]],
+            "candidate_set_token": sc1["candidate_set_token"],
         },
     )
     assert r_no.status_code == 200

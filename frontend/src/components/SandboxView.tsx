@@ -247,6 +247,7 @@ export function SandboxView({
           yes_no_answer: answer,
           prior_candidates: activeAnalysis.candidates.map((c) => c.text),
           extra_hint: null,
+          candidate_set_token: activeAnalysis.candidate_set_token ?? "",
         });
         setActiveAnalysis((prev) =>
           prev

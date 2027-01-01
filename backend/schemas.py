@@ -218,10 +218,15 @@ class LiveSessionResponse(BaseModel):
 
 class RepairTurnRequest(BaseModel):
     session_nonce: str = Field(..., min_length=1, max_length=128)
-    binary_repair_question: str = Field(..., min_length=1, max_length=300)
+    binary_repair_question: str = Field(default="", max_length=300)
     yes_no_answer: Literal["yes", "no"]
     prior_candidates: list[PriorCandidateText] = Field(default_factory=list, max_length=5)
     extra_hint: str | None = Field(default=None, max_length=300)
+    candidate_set_token: str | None = Field(
+        default=None,
+        max_length=16_384,
+        description="Server-signed candidate-set token; repair context is reconstructed strictly from this verified token.",
+    )
 
 
 class RepairTurnResponse(BaseModel):

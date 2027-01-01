@@ -254,7 +254,7 @@ def create_app(
                 session_nonce=analysis.session_nonce,
                 candidates=analysis.candidates,
                 binary_repair_question=analysis.binary_repair_question,
-                ttl_seconds=resolved_settings.confirmation_ttl_seconds,
+                ttl_seconds=max(resolved_settings.confirmation_ttl_seconds, 3600),
             )
             signed_analysis = analysis.model_copy(update={"candidate_set_token": cand_token})
             signed_scenarios.append(sc.model_copy(update={"precomputed_analysis": signed_analysis}))
@@ -355,8 +355,22 @@ def create_app(
     @application.post("/api/repair-turn", response_model=RepairTurnResponse)
     def post_repair_turn(req: RepairTurnRequest, request: Request) -> RepairTurnResponse:
         _enforce_mutating_rate_limit(request)
+        ok, reason, payload = verify_candidate_set_token(
+            secret=resolved_settings.confirmation_hmac_secret,
+            token=req.candidate_set_token,
+            expected_session_nonce=req.session_nonce,
+        )
+        if not ok or payload is None:
+            raise HTTPException(status_code=403, detail=reason)
+
+        verified_req = req.model_copy(
+            update={
+                "binary_repair_question": str(payload["binary_repair_question"]),
+                "prior_candidates": [str(c["text"]) for c in payload["candidates"]],
+            }
+        )
         try:
-            return resolved_service.repair_turn(req)
+            return resolved_service.repair_turn(verified_req)
         except Exception as exc:
             raise HTTPException(
                 status_code=502,
