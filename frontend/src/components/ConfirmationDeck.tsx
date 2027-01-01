@@ -13,8 +13,10 @@ interface ConfirmationDeckProps {
   repairStatusNote: string | null;
   onStartLiveVoiceRepair?: () => void;
   showSandboxGestureControls?: boolean;
+  autoOpenBinaryRepair?: boolean;
   externalGestureEvent?: "nod" | "shake" | null;
   onExternalGestureConsumed?: () => void;
+  cancelDwellTick?: number;
   enableKeyboardShortcuts?: boolean;
 }
 
@@ -31,30 +33,44 @@ export function ConfirmationDeck({
   repairStatusNote,
   onStartLiveVoiceRepair,
   showSandboxGestureControls = false,
+  autoOpenBinaryRepair = false,
   externalGestureEvent = null,
   onExternalGestureConsumed,
+  cancelDwellTick = 0,
   enableKeyboardShortcuts = true,
 }: ConfirmationDeckProps) {
-  const [focusedIndex, setFocusedIndex] = useState(0);
-  const [showBinaryRepair, setShowBinaryRepair] = useState(false);
+  const [focusedIndex, setFocusedIndex] = useState<number | null>(null);
+  const [showBinaryRepair, setShowBinaryRepair] = useState(autoOpenBinaryRepair);
   const [dwellTarget, setDwellTarget] = useState<"candidate" | "none" | null>(null);
   const [dwellProgress, setDwellProgress] = useState(0);
+  const [dwellNotice, setDwellNotice] = useState<string | null>(null);
   const dwellTimerRef = useRef<number | null>(null);
+  const deckRef = useRef<HTMLElement | null>(null);
 
-  const cancelDwell = useCallback(() => {
+  const cancelDwell = useCallback((reason?: string) => {
     if (dwellTimerRef.current !== null) {
       window.clearInterval(dwellTimerRef.current);
       dwellTimerRef.current = null;
     }
     setDwellTarget(null);
     setDwellProgress(0);
+    if (reason) {
+      setDwellNotice(reason);
+    }
   }, []);
 
   useEffect(() => {
-    setFocusedIndex(0);
-    setShowBinaryRepair(false);
+    setFocusedIndex(null);
+    setShowBinaryRepair(autoOpenBinaryRepair);
+    setDwellNotice(null);
     cancelDwell();
-  }, [candidates, binaryRepairQuestion, cancelDwell]);
+  }, [candidates, binaryRepairQuestion, autoOpenBinaryRepair, cancelDwell]);
+
+  useEffect(() => {
+    if (cancelDwellTick > 0 && dwellTarget === "candidate") {
+      cancelDwell("Head-nod dwell canceled due to head movement.");
+    }
+  }, [cancelDwellTick, dwellTarget, cancelDwell]);
 
   useEffect(() => {
     return () => cancelDwell();
@@ -63,8 +79,19 @@ export function ConfirmationDeck({
   const startDwell = useCallback(
     (target: "candidate" | "none") => {
       cancelDwell();
-      if (target === "candidate" && candidates.length === 0) return;
+      setDwellNotice(null);
 
+      if (target === "candidate") {
+        if (candidates.length === 0) return;
+        if (focusedIndex === null || focusedIndex < 0 || focusedIndex >= candidates.length) {
+          setDwellNotice(
+            "Focus a candidate card first before confirming with a head nod."
+          );
+          return;
+        }
+      }
+
+      const targetIndex = focusedIndex;
       setDwellTarget(target);
       const startedAt = Date.now();
       dwellTimerRef.current = window.setInterval(() => {
@@ -74,12 +101,12 @@ export function ConfirmationDeck({
 
         if (elapsed >= DWELL_DURATION_MS) {
           cancelDwell();
-          if (target === "candidate") {
-            const chosen = candidates[Math.min(focusedIndex, candidates.length - 1)];
+          if (target === "candidate" && targetIndex !== null) {
+            const chosen = candidates[targetIndex];
             if (chosen) {
               onConfirm(chosen, "head_nod");
             }
-          } else {
+          } else if (target === "none") {
             setShowBinaryRepair(true);
           }
         }
@@ -91,29 +118,44 @@ export function ConfirmationDeck({
   // Trigger dwell from live MediaPipe head-nod / head-shake detection
   useEffect(() => {
     if (!externalGestureEvent) return;
-    if (externalGestureEvent === "nod") {
+    if (externalGestureEvent === "shake") {
+      if (dwellTarget === "candidate") {
+        cancelDwell("Head-nod dwell canceled by head shake.");
+      } else {
+        startDwell("none");
+      }
+    } else if (externalGestureEvent === "nod") {
       startDwell("candidate");
-    } else if (externalGestureEvent === "shake") {
-      startDwell("none");
     }
     onExternalGestureConsumed?.();
-  }, [externalGestureEvent, onExternalGestureConsumed, startDwell]);
+  }, [cancelDwell, dwellTarget, externalGestureEvent, onExternalGestureConsumed, startDwell]);
 
-  // Keyboard shortcuts: 1, 2, 3 confirm candidate; 0 or Escape opens None of these repair
+  // Scoped keyboard shortcuts: ONLY when focus is on document.body or inside the confirmation deck
   useEffect(() => {
     if (!enableKeyboardShortcuts) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement | null;
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+
+      const active = document.activeElement as HTMLElement | null;
+      const isBodyFocus =
+        !active || active === document.body || active === document.documentElement;
+      const isInsideDeck = Boolean(active && deckRef.current?.contains(active));
+
+      if (!isBodyFocus && !isInsideDeck) {
+        return;
+      }
+
       if (
-        target &&
-        (target.tagName === "INPUT" ||
-          target.tagName === "TEXTAREA" ||
-          target.tagName === "SELECT" ||
-          target.isContentEditable)
+        active &&
+        (active.tagName === "INPUT" ||
+          active.tagName === "TEXTAREA" ||
+          active.tagName === "SELECT" ||
+          active.isContentEditable ||
+          active.getAttribute("role") === "tab" ||
+          active.getAttribute("role") === "radio")
       ) {
         return;
       }
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
 
       if (event.key === "1" || event.key === "2" || event.key === "3") {
         const idx = Number(event.key) - 1;
@@ -126,24 +168,36 @@ export function ConfirmationDeck({
         }
       } else if (event.key === "0" || event.key === "Escape") {
         event.preventDefault();
+        cancelDwell();
         setShowBinaryRepair(true);
       }
     };
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [candidates, enableKeyboardShortcuts, isSubmitting, onConfirm]);
+  }, [cancelDwell, candidates, enableKeyboardShortcuts, isSubmitting, onConfirm]);
 
   return (
-    <section aria-label="Speaker confirmation deck" className="space-y-4">
+    <section
+      ref={deckRef}
+      aria-label="Speaker confirmation deck"
+      className="space-y-4"
+      onBlur={(e) => {
+        const nextFocus = e.relatedTarget as Node | null;
+        if (dwellTarget === "candidate" && (!nextFocus || !deckRef.current?.contains(nextFocus))) {
+          cancelDwell("Head-nod dwell canceled because focus left the confirmation deck.");
+        }
+      }}
+    >
       <div className="flex flex-wrap items-baseline justify-between gap-3">
         <div>
           <h2 className="type-heading m-0" style={{ color: "var(--text-primary)" }}>
             Confirm your exact words before voicing
           </h2>
           <p className="type-sm m-0 mt-1" style={{ color: "var(--text-muted)" }}>
-            Tap a card, press keys 1 to 3, or hold a 600 ms head nod. Press 0 or Escape to ask one
-            yes or no question.
+            Tap a card, or focus inside this deck and press keys 1 to 3. For hands-free head-nod
+            confirmation, focus a card first, then complete a 600 ms dwell (canceled by head shake
+            or leaving focus).
           </p>
         </div>
 
@@ -179,6 +233,16 @@ export function ConfirmationDeck({
         )}
       </div>
 
+      {dwellNotice && !dwellTarget && (
+        <p
+          role="status"
+          className="type-sm font-semibold m-0"
+          style={{ color: "var(--state-gate-text)" }}
+        >
+          {dwellNotice}
+        </p>
+      )}
+
       {/* 600 ms Head-Nod / Head-Shake Dwell Progress Bar */}
       {dwellTarget && (
         <div
@@ -190,13 +254,13 @@ export function ConfirmationDeck({
         >
           <div className="flex items-center justify-between gap-2 type-sm tabular-nums">
             <span style={{ color: "var(--text-primary)", fontWeight: 600 }}>
-              {dwellTarget === "candidate"
-                ? `Head nod detected: confirming option ${focusedIndex + 1} in 600 ms`
+              {dwellTarget === "candidate" && focusedIndex !== null
+                ? `Head nod detected: confirming focused option ${focusedIndex + 1} in 600 ms`
                 : "Head shake detected: opening yes or no repair in 600 ms"}
             </span>
             <button
               type="button"
-              onClick={cancelDwell}
+              onClick={() => cancelDwell("Dwell canceled by speaker.")}
               className="type-sm font-semibold underline cursor-pointer bg-transparent border-0"
               style={{ color: "var(--accent-primary)" }}
             >
@@ -251,8 +315,10 @@ export function ConfirmationDeck({
                 disabled={isSubmitting}
                 data-focused={isFocused ? "true" : "false"}
                 data-confirmed={isConfirmed ? "true" : "false"}
-                onFocus={() => setFocusedIndex(index)}
-                onMouseEnter={() => setFocusedIndex(index)}
+                onFocus={() => {
+                  setFocusedIndex(index);
+                  setDwellNotice(null);
+                }}
                 onClick={() => {
                   setFocusedIndex(index);
                   setShowBinaryRepair(false);
@@ -263,7 +329,9 @@ export function ConfirmationDeck({
                 <div className="space-y-2 min-w-0">
                   <div
                     className="flex items-center justify-between gap-2 type-sm tabular-nums"
-                    style={{ color: isConfirmed ? "var(--state-confirmed-text)" : "var(--text-muted)" }}
+                    style={{
+                      color: isConfirmed ? "var(--state-confirmed-text)" : "var(--text-muted)",
+                    }}
                   >
                     <span>
                       Option {index + 1} (Key {index + 1})
@@ -325,7 +393,10 @@ export function ConfirmationDeck({
             </p>
           </div>
         </div>
-        <span className="type-sm font-semibold tabular-nums" style={{ color: "var(--state-gate-text)" }}>
+        <span
+          className="type-sm font-semibold tabular-nums"
+          style={{ color: "var(--state-gate-text)" }}
+        >
           {showBinaryRepair ? "Hide repair" : "Open repair"}
         </span>
       </button>

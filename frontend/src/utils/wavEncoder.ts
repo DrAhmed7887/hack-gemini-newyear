@@ -4,7 +4,13 @@
  */
 
 export const TARGET_SAMPLE_RATE = 16000;
+export const MIN_RECORDING_SAMPLES = 400; // 25 ms at 16 kHz
 
+/**
+ * Downsamples or resamples audio to targetRate.
+ * When downsampling (sourceRate > targetRate), applies boxcar anti-alias averaging
+ * over each source sample span before emitting each target sample.
+ */
 export function resampleLinear(
   samples: Float32Array,
   sourceRate: number,
@@ -16,6 +22,20 @@ export function resampleLinear(
   const ratio = sourceRate / targetRate;
   const targetLength = Math.max(1, Math.round(samples.length / ratio));
   const out = new Float32Array(targetLength);
+
+  if (ratio > 1) {
+    // Boxcar anti-alias filter when downsampling
+    for (let i = 0; i < targetLength; i++) {
+      const start = Math.floor(i * ratio);
+      const end = Math.min(samples.length, Math.max(start + 1, Math.ceil((i + 1) * ratio)));
+      let sum = 0;
+      for (let j = start; j < end; j++) {
+        sum += samples[j];
+      }
+      out[i] = sum / Math.max(1, end - start);
+    }
+    return out;
+  }
 
   for (let i = 0; i < targetLength; i++) {
     const pos = i * ratio;
@@ -30,8 +50,15 @@ export function resampleLinear(
 
 export function encodePcm16Wav(
   samples: Float32Array,
-  sampleRate: number = TARGET_SAMPLE_RATE
+  sampleRate: number = TARGET_SAMPLE_RATE,
+  options?: { enforceMinLength?: boolean }
 ): Uint8Array {
+  if (options?.enforceMinLength && samples.length < MIN_RECORDING_SAMPLES) {
+    throw new Error(
+      `Recording too short (${samples.length} samples, under 25 ms). Speak for at least 1 second before stopping.`
+    );
+  }
+
   const numChannels = 1;
   const bitsPerSample = 16;
   const blockAlign = (numChannels * bitsPerSample) / 8;
@@ -143,7 +170,6 @@ export function synthesizeDeterministicSpeechWavBase64(
   for (let i = 0; i < sampleCount; i++) {
     const t = i / TARGET_SAMPLE_RATE;
     const progress = i / sampleCount;
-    // Syllable amplitude modulation with subtle noise floor
     const syllable = Math.max(
       0,
       Math.sin(progress * Math.PI * (4 + (seed % 3))) * Math.sin(progress * Math.PI)
@@ -152,7 +178,10 @@ export function synthesizeDeterministicSpeechWavBase64(
     const formant1 = 0.45 * Math.sin(2 * Math.PI * (f0 * 3.1) * t);
     const formant2 = 0.2 * Math.sin(2 * Math.PI * (f0 * 6.4) * t);
     const pseudoNoise = ((Math.sin(i * 12.9898 + seed) * 43758.5453) % 1) * 0.04;
-    pcm[i] = Math.max(-0.95, Math.min(0.95, (fundamental + formant1 + formant2) * 0.22 * syllable + pseudoNoise));
+    pcm[i] = Math.max(
+      -0.95,
+      Math.min(0.95, (fundamental + formant1 + formant2) * 0.22 * syllable + pseudoNoise)
+    );
   }
 
   return uint8ArrayToBase64(encodePcm16Wav(pcm, TARGET_SAMPLE_RATE));

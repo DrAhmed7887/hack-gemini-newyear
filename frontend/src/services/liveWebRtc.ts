@@ -7,6 +7,7 @@ import {
 /**
  * Ephemeral-token WebRTC controller for Click-2 opt-in gemini-live-1 1-turn repair.
  * Uses only short-lived server-minted auth_tokens (never a client-side static API key).
+ * Passes ONLY audio tracks to WebRTC so camera video never streams to gemini-live-1.
  * Explicit stop ALWAYS calls track.stop(), stream.removeTrack(track), and session.complete().
  */
 export interface LiveRepairHandle {
@@ -28,6 +29,14 @@ export function stopAndRemoveAllTracks(stream: MediaStream | null): number {
   return stopped;
 }
 
+export function createAudioOnlyStream(sourceStream: MediaStream): MediaStream {
+  const audioTracks =
+    typeof sourceStream.getAudioTracks === "function"
+      ? sourceStream.getAudioTracks()
+      : sourceStream.getTracks().filter((t) => t.kind === "audio");
+  return new MediaStream(audioTracks);
+}
+
 export async function startEphemeralLiveRepair(params: {
   interactionId: string;
   authToken: string;
@@ -39,8 +48,11 @@ export async function startEphemeralLiveRepair(params: {
     apiVersion: "v1beta",
   });
 
+  // Strictly strip any video tracks before WebRTC negotiation
+  const audioOnlyStream = createAudioOnlyStream(params.mediaStream);
+
   const transport = new InteractionWebRTCTransport({
-    mediaStream: params.mediaStream,
+    mediaStream: audioOnlyStream,
     audioElement: params.audioElement ?? null,
   });
 
@@ -64,7 +76,7 @@ export async function startEphemeralLiveRepair(params: {
           // Transport already torn down
         }
       }
-      stopAndRemoveAllTracks(params.mediaStream);
+      stopAndRemoveAllTracks(audioOnlyStream);
     },
   };
 }

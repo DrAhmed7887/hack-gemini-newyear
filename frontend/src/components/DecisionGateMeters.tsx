@@ -1,9 +1,14 @@
-import type { DecisionGate } from "../types/api";
+import {
+  formatAnalysisSourceLabel,
+  type AnalysisSource,
+  type DecisionGate,
+} from "../types/api";
 
 interface DecisionGateMetersProps {
   gate: DecisionGate;
   decisionModel: string;
-  sourceLabel?: string;
+  source: AnalysisSource | string;
+  modelUsed: string;
   latencyMs?: number;
 }
 
@@ -21,7 +26,8 @@ function clampPct(noul: number): number {
 export function DecisionGateMeters({
   gate,
   decisionModel,
-  sourceLabel,
+  source,
+  modelUsed,
   latencyMs,
 }: DecisionGateMetersProps) {
   const conflictPct = clampPct(gate.lip_audio_conflict.noul);
@@ -29,6 +35,7 @@ export function DecisionGateMeters({
   const routingPct = clampPct(gate.routing_action.confidence);
   const policyText =
     POLICY_LABELS[gate.routing_action.choice] ?? gate.routing_action.choice;
+  const sourceLabel = formatAnalysisSourceLabel(source, modelUsed);
 
   return (
     <div
@@ -40,7 +47,7 @@ export function DecisionGateMeters({
           Calibrated conflict and negation gate ({decisionModel.replace("models/", "")})
         </h3>
         <span className="type-sm tabular-nums" style={{ color: "var(--text-muted)" }}>
-          {sourceLabel ? sourceLabel : "Verified trace"}
+          {sourceLabel}
           {typeof latencyMs === "number" ? ` · ${latencyMs} ms` : ""}
         </span>
       </div>
@@ -121,7 +128,7 @@ export function DecisionGateMeters({
           {policyText} ({routingPct.toFixed(0)}%)
         </span>
         <span style={{ color: "var(--state-gate-text)", fontWeight: 600 }}>
-          Auto-voice blocked ({String(gate.auto_voice_allowed)})
+          Auto-voicing locked by speaker-confirmation policy
         </span>
       </div>
     </div>

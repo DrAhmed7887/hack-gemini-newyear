@@ -21,6 +21,15 @@ export function VoicingBar({
   errorMessage,
 }: VoicingBarProps) {
   const isConfirmed = Boolean(confirmedText);
+  const isDeterministicFallback = voiceResponse?.source === "deterministic_fallback";
+
+  const provenanceLine = isLoadingVoice
+    ? "Synthesizing speaker-confirmed audio via gemini-3.8-flash-lite-tts..."
+    : voiceResponse
+      ? isDeterministicFallback
+        ? "Offline synthetic tone preview (no Gemini TTS called)"
+        : "AI-voiced via Gemini (SynthID watermark preserved)"
+      : "Confirmed by speaker (backend offline for live TTS audio)";
 
   return (
     <section
@@ -66,11 +75,7 @@ export function VoicingBar({
                   className="type-sm m-0 tabular-nums"
                   style={{ color: "var(--state-confirmed-text)" }}
                 >
-                  {isLoadingVoice
-                    ? "Synthesizing speaker-confirmed audio via gemini-3.8-flash-lite-tts..."
-                    : voiceResponse
-                      ? "AI-voiced via Gemini (SynthID watermark preserved)"
-                      : "Confirmed by speaker (backend offline for live TTS audio)"}
+                  {provenanceLine}
                   {voiceResponse?.latency_ms ? ` · ${voiceResponse.latency_ms} ms` : ""}
                 </p>
               </>
@@ -83,8 +88,8 @@ export function VoicingBar({
                   Voicing locked until speaker confirms
                 </p>
                 <p className="type-sm m-0" style={{ color: "var(--text-muted)" }}>
-                  Select a candidate card, press keys 1 to 3, or complete a 600 ms head nod to
-                  mint a signed confirmation token.
+                  Tap a candidate card, or focus inside the confirmation deck and press keys 1 to
+                  3 to mint a single-use confirmation token.
                 </p>
               </>
             )}
@@ -105,7 +110,11 @@ export function VoicingBar({
               }}
             >
               <Volume2 size={16} aria-hidden="true" />
-              <span>Play confirmed Gemini voice</span>
+              <span>
+                {isDeterministicFallback
+                  ? "Play synthetic tone preview"
+                  : "Play confirmed Gemini voice"}
+              </span>
             </button>
           )}
 

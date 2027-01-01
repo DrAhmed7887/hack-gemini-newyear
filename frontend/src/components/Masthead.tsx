@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Moon, Sun } from "lucide-react";
 import type { ThemeMode, WorkspaceTab } from "../types/api";
 
@@ -15,6 +15,8 @@ const NAV_TABS: { id: WorkspaceTab; label: string }[] = [
   { id: "benchmark", label: "Offline benchmark" },
 ];
 
+const THEME_OPTIONS: ThemeMode[] = ["daylight", "ink"];
+
 export function Masthead({
   activeTab,
   onSelectTab,
@@ -22,6 +24,8 @@ export function Masthead({
   onToggleTheme,
 }: MastheadProps) {
   const [scrolled, setScrolled] = useState(false);
+  const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const themeRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
   useEffect(() => {
     const onScroll = () => {
@@ -31,6 +35,33 @@ export function Masthead({
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
+
+  const handleTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, idx: number) => {
+    let nextIdx: number | null = null;
+    if (event.key === "ArrowRight") {
+      nextIdx = (idx + 1) % NAV_TABS.length;
+    } else if (event.key === "ArrowLeft") {
+      nextIdx = (idx - 1 + NAV_TABS.length) % NAV_TABS.length;
+    } else if (event.key === "Home") {
+      nextIdx = 0;
+    } else if (event.key === "End") {
+      nextIdx = NAV_TABS.length - 1;
+    }
+    if (nextIdx !== null) {
+      event.preventDefault();
+      onSelectTab(NAV_TABS[nextIdx].id);
+      tabRefs.current[nextIdx]?.focus();
+    }
+  };
+
+  const handleThemeKeyDown = (event: KeyboardEvent<HTMLButtonElement>, idx: number) => {
+    if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+      event.preventDefault();
+      const nextIdx = (idx + 1) % THEME_OPTIONS.length;
+      onToggleTheme(THEME_OPTIONS[nextIdx]);
+      themeRefs.current[nextIdx]?.focus();
+    }
+  };
 
   return (
     <header
@@ -43,7 +74,7 @@ export function Masthead({
           : "1px solid transparent",
       }}
     >
-      <div className="app-container flex flex-wrap items-center justify-between gap-3 py-2.5">
+      <div className="app-container flex flex-wrap items-center justify-between gap-3 py-2">
         <a
           href="#workspace-main"
           className="wordmark no-underline flex items-center gap-2.5 shrink-0"
@@ -79,20 +110,28 @@ export function Masthead({
 
         <nav aria-label="Workspace views" className="min-w-0 max-w-full">
           <div className="segmented-track" role="tablist" aria-label="Primary views">
-            {NAV_TABS.map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                id={`tab-${tab.id}`}
-                aria-selected={activeTab === tab.id}
-                aria-controls={`panel-${tab.id}`}
-                onClick={() => onSelectTab(tab.id)}
-                className="segmented-option"
-              >
-                {tab.label}
-              </button>
-            ))}
+            {NAV_TABS.map((tab, idx) => {
+              const isSelected = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  ref={(el) => {
+                    tabRefs.current[idx] = el;
+                  }}
+                  type="button"
+                  role="tab"
+                  id={`tab-${tab.id}`}
+                  tabIndex={isSelected ? 0 : -1}
+                  aria-selected={isSelected}
+                  aria-controls={isSelected ? `panel-${tab.id}` : undefined}
+                  onClick={() => onSelectTab(tab.id)}
+                  onKeyDown={(e) => handleTabKeyDown(e, idx)}
+                  className="segmented-option"
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
           </div>
         </nav>
 
@@ -102,20 +141,30 @@ export function Masthead({
           aria-label="Color theme"
         >
           <button
+            ref={(el) => {
+              themeRefs.current[0] = el;
+            }}
             type="button"
             role="radio"
+            tabIndex={theme === "daylight" ? 0 : -1}
             aria-checked={theme === "daylight"}
             onClick={() => onToggleTheme("daylight")}
+            onKeyDown={(e) => handleThemeKeyDown(e, 0)}
             className="segmented-option inline-flex items-center gap-1.5"
           >
             <Sun size={15} aria-hidden="true" />
             <span>Daylight</span>
           </button>
           <button
+            ref={(el) => {
+              themeRefs.current[1] = el;
+            }}
             type="button"
             role="radio"
+            tabIndex={theme === "ink" ? 0 : -1}
             aria-checked={theme === "ink"}
             onClick={() => onToggleTheme("ink")}
+            onKeyDown={(e) => handleThemeKeyDown(e, 1)}
             className="segmented-option inline-flex items-center gap-1.5"
           >
             <Moon size={15} aria-hidden="true" />

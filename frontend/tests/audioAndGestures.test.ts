@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { stopAndRemoveAllTracks } from "../src/services/liveWebRtc";
+import { createAudioOnlyStream, stopAndRemoveAllTracks } from "../src/services/liveWebRtc";
 import {
   detectHeadGestures,
   summarizeKinematics,
@@ -7,6 +7,7 @@ import {
 } from "../src/utils/gestureDetector";
 import {
   encodePcm16Wav,
+  MIN_RECORDING_SAMPLES,
   resampleLinear,
   TARGET_SAMPLE_RATE,
 } from "../src/utils/wavEncoder";
@@ -38,12 +39,32 @@ describe("16 kHz PCM WAV encoder", () => {
     expect(view.getUint32(40, true)).toBe(pcm.length * 2);
   });
 
-  it("resamples 48 kHz audio down to 16 kHz cleanly", () => {
-    const src = new Float32Array(4800).fill(0.25);
-    const dst = resampleLinear(src, 48000, 16000);
-    expect(dst.length).toBe(1600);
-    expect(dst[0]).toBeCloseTo(0.25, 4);
-    expect(dst[dst.length - 1]).toBeCloseTo(0.25, 4);
+  it("resamples 48 kHz audio down to 16 kHz with boxcar anti-alias averaging", () => {
+    const dcSrc = new Float32Array(4800).fill(0.25);
+    const dcDst = resampleLinear(dcSrc, 48000, 16000);
+    expect(dcDst.length).toBe(1600);
+    expect(dcDst[0]).toBeCloseTo(0.25, 4);
+    expect(dcDst[dcDst.length - 1]).toBeCloseTo(0.25, 4);
+
+    // High-frequency Nyquist tone (+1, -1, +1, -1...) at 48 kHz should attenuate strongly via boxcar average
+    const hfSrc = new Float32Array(480);
+    for (let i = 0; i < hfSrc.length; i++) {
+      hfSrc[i] = i % 2 === 0 ? 1 : -1;
+    }
+    const hfDst = resampleLinear(hfSrc, 48000, 16000);
+    expect(Math.abs(hfDst[0])).toBeLessThan(0.4);
+  });
+
+  it("rejects empty or < 25 ms recordings when enforceMinLength is true", () => {
+    const tooShort = new Float32Array(MIN_RECORDING_SAMPLES - 1);
+    expect(() =>
+      encodePcm16Wav(tooShort, TARGET_SAMPLE_RATE, { enforceMinLength: true })
+    ).toThrow(/Recording too short/i);
+
+    const exactMin = new Float32Array(MIN_RECORDING_SAMPLES);
+    expect(() =>
+      encodePcm16Wav(exactMin, TARGET_SAMPLE_RATE, { enforceMinLength: true })
+    ).not.toThrow();
   });
 });
 
@@ -128,5 +149,35 @@ describe("Privacy-safe media track cleanup", () => {
     expect(audioTrack.stop).toHaveBeenCalledTimes(1);
     expect(removeTrack).toHaveBeenCalledWith(videoTrack);
     expect(removeTrack).toHaveBeenCalledWith(audioTrack);
+  });
+
+  it("strips video tracks when creating an audio-only MediaStream", () => {
+    const videoTrack = { stop: vi.fn(), kind: "video" } as unknown as MediaStreamTrack;
+    const audioTrack = { stop: vi.fn(), kind: "audio" } as unknown as MediaStreamTrack;
+    const origMediaStream = globalThis.MediaStream;
+
+    class FakeMediaStream {
+      tracks: MediaStreamTrack[];
+      constructor(tracks: MediaStreamTrack[] = []) {
+        this.tracks = tracks;
+      }
+      getTracks() {
+        return this.tracks;
+      }
+      getAudioTracks() {
+        return this.tracks.filter((t) => t.kind === "audio");
+      }
+      getVideoTracks() {
+        return this.tracks.filter((t) => t.kind === "video");
+      }
+    }
+    vi.stubGlobal("MediaStream", FakeMediaStream);
+
+    const mixed = new FakeMediaStream([videoTrack, audioTrack]) as unknown as MediaStream;
+    const audioOnly = createAudioOnlyStream(mixed);
+    expect(audioOnly.getAudioTracks()).toHaveLength(1);
+    expect(audioOnly.getVideoTracks()).toHaveLength(0);
+
+    vi.stubGlobal("MediaStream", origMediaStream);
   });
 });
