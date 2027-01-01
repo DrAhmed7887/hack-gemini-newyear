@@ -244,6 +244,32 @@ def _is_retryable_error(exc: Exception) -> bool:
     return "429" in msg or "503" in msg or "RESOURCE_EXHAUSTED" in msg or "UNAVAILABLE" in msg
 
 
+def _is_daily_quota_exhausted(exc: Exception) -> bool:
+    """Detect daily Free-Tier RPD exhaustion where retrying the same model cannot recover immediately."""
+    msg = str(exc).lower()
+    return _is_retryable_error(exc) and (
+        "requests per day" in msg
+        or "rpd" in msg
+        or "perday" in msg
+        or "per_day" in msg
+    )
+
+
+def _disable_sdk_long_retry_sleep(client: Any) -> None:
+    """Disable Speakeasy's built-in Retry-After sleep (which blocks for hours on 20-RPD headers)."""
+    try:
+        from google.genai._gaos.utils.retries import RetryConfig
+
+        no_retry = RetryConfig("none", None, False)
+    except Exception:
+        return
+    for sub_name in ("interactions", "decisions"):
+        sub = getattr(client, sub_name, None)
+        cfg = getattr(sub, "sdk_configuration", None) if sub is not None else None
+        if cfg is not None and hasattr(cfg, "retry_config"):
+            cfg.retry_config = no_retry
+
+
 def call_with_backoff(
     fn: Callable[[], T],
     *,
@@ -403,13 +429,17 @@ class GeminiService:
         self._retry_base_delay_s = retry_base_delay_s
         self._retry_max_jitter_s = retry_max_jitter_s
         self._sleep_fn = sleep_fn
+        self._cooldown_lock = threading.Lock()
+        self._model_cooldown_until: dict[str, float] = {}
         if client is not None:
             self._client = client
+            _disable_sdk_long_retry_sleep(self._client)
         elif settings.gemini_api_key:
             self._client = genai.Client(
                 api_key=settings.gemini_api_key,
                 http_options={"api_version": settings.api_version},
             )
+            _disable_sdk_long_retry_sleep(self._client)
         else:
             self._client = None
 
@@ -417,14 +447,66 @@ class GeminiService:
     def live_quota_remaining_today(self) -> int:
         return self.quota_guard.remaining_today()
 
-    def _with_retry(self, fn: Callable[[], T]) -> T:
+    def _with_retry(self, fn: Callable[[], T], *, max_retries: int = 3) -> T:
         return call_with_backoff(
             fn,
-            max_retries=3,
+            max_retries=max_retries,
             base_delay_s=self._retry_base_delay_s,
             max_jitter_s=self._retry_max_jitter_s,
             sleep_fn=self._sleep_fn,
         )
+
+    def _create_interaction_with_free_tier_fallback(
+        self,
+        primary_model: str,
+        fallback_models: tuple[str, ...],
+        **kwargs: Any,
+    ) -> tuple[Any, str]:
+        """Try primary_model first; on HTTP 429/503 quota exhaustion, cascade through Free-Tier fallbacks."""
+        all_models: list[str] = [primary_model]
+        for candidate in fallback_models:
+            if candidate and candidate not in all_models:
+                all_models.append(candidate)
+
+        now = time.monotonic()
+        with self._cooldown_lock:
+            active_chain = [m for m in all_models if self._model_cooldown_until.get(m, 0.0) <= now]
+        chain = active_chain or all_models
+
+        last_exc: Exception | None = None
+        for idx, model_name in enumerate(chain):
+            has_next = idx < len(chain) - 1
+            try:
+                if has_next:
+                    # Single fast attempt when a Free-Tier fallback model is ready;
+                    # retry transient per-minute 429/503 once only if NOT a daily RPD cap.
+                    try:
+                        interaction = self._client.interactions.create(model=model_name, **kwargs)
+                    except Exception as first_exc:
+                        if _is_daily_quota_exhausted(first_exc):
+                            with self._cooldown_lock:
+                                self._model_cooldown_until[model_name] = time.monotonic() + 1800.0
+                            raise
+                        if not _is_retryable_error(first_exc):
+                            raise
+                        delay = self._retry_base_delay_s + random.uniform(0.0, self._retry_max_jitter_s)
+                        self._sleep_fn(delay)
+                        interaction = self._client.interactions.create(model=model_name, **kwargs)
+                else:
+                    interaction = self._with_retry(
+                        lambda m=model_name: self._client.interactions.create(model=m, **kwargs),
+                        max_retries=3,
+                    )
+                return interaction, model_name
+            except Exception as exc:
+                last_exc = exc
+                if _is_daily_quota_exhausted(exc):
+                    with self._cooldown_lock:
+                        self._model_cooldown_until[model_name] = time.monotonic() + 1800.0
+                if not _is_retryable_error(exc) or not has_next:
+                    raise
+        assert last_exc is not None
+        raise last_exc
 
     def _deterministic_analyze_fallback(
         self,
@@ -581,19 +663,18 @@ class GeminiService:
             }
         )
 
-        interaction = self._with_retry(
-            lambda: self._client.interactions.create(
-                model=self.settings.gemini_model,
-                store=False,
-                system_instruction=SYSTEM_PROMPT_NON_CLINICAL_REPAIR,
-                input=helium_input,
-                generation_config={"thinking_level": "minimal"},
-                response_format={
-                    "type": "text",
-                    "mime_type": "application/json",
-                    "schema": ANALYZE_JSON_SCHEMA,
-                },
-            )
+        interaction, actual_gen_model = self._create_interaction_with_free_tier_fallback(
+            self.settings.gemini_model,
+            ("gemini-3.5-flash-lite", "gemini-4-hydrogen"),
+            store=False,
+            system_instruction=SYSTEM_PROMPT_NON_CLINICAL_REPAIR,
+            input=helium_input,
+            generation_config={"thinking_level": "minimal"},
+            response_format={
+                "type": "text",
+                "mime_type": "application/json",
+                "schema": ANALYZE_JSON_SCHEMA,
+            },
         )
 
         parsed = _parse_json_payload(_extract_interaction_text(interaction))
@@ -671,7 +752,7 @@ class GeminiService:
         return AnalysisResult(
             session_nonce=session_nonce,
             source="live_gemini_api",
-            model_used=self.settings.gemini_model,
+            model_used=actual_gen_model,
             decision_model_used=self.settings.decision_model,
             candidates=candidates,
             viseme_rationale=viseme_rationale,
@@ -714,32 +795,31 @@ class GeminiService:
                 latency_ms=elapsed_ms,
             )
 
-        tts_interaction = self._with_retry(
-            lambda: self._client.interactions.create(
-                model=self.settings.tts_model,
-                store=False,
-                input=[
-                    {
-                        "type": "text",
-                        "text": req.confirmed_text,
-                        "annotations": [
-                            {
-                                "type": "speech_metadata",
-                                "style": "calm and clear everyday speech",
-                            }
-                        ],
-                    }
-                ],
-                response_format={"type": "audio", "mime_type": "audio/wav"},
-                generation_config={"speech_config": [{"voice": req.voice}]},
-            )
+        tts_interaction, actual_tts_model = self._create_interaction_with_free_tier_fallback(
+            self.settings.tts_model,
+            ("gemini-3.8-flash-tts",),
+            store=False,
+            input=[
+                {
+                    "type": "text",
+                    "text": req.confirmed_text,
+                    "annotations": [
+                        {
+                            "type": "speech_metadata",
+                            "style": "calm and clear everyday speech",
+                        }
+                    ],
+                }
+            ],
+            response_format={"type": "audio", "mime_type": "audio/wav"},
+            generation_config={"speech_config": [{"voice": req.voice}]},
         )
         audio_b64, mime_type = _extract_interaction_audio(tts_interaction)
         elapsed_ms = int((time.monotonic() - t0) * 1000)
         return VoiceConfirmedResponse(
             audio_wav_b64=audio_b64,
             mime_type=mime_type,
-            model_used=self.settings.tts_model,
+            model_used=actual_tts_model,
             provenance_label=(
                 "AI-voiced via Gemini (SynthID watermark preserved) · Speaker-confirmed"
             ),
@@ -877,28 +957,27 @@ class GeminiService:
             "prior_candidates": prior,
             "extra_hint": req.extra_hint,
         }
-        interaction = self._with_retry(
-            lambda: self._client.interactions.create(
-                model=self.settings.gemini_model,
-                store=False,
-                system_instruction=SYSTEM_PROMPT_REPAIR_TURN,
-                input=[
-                    {
-                        "type": "text",
-                        "text": (
-                            "Refine the speaker's 3 everyday candidate phrases based on their "
-                            "binary yes/no answer. Return JSON matching the schema.\n"
-                            f"{json.dumps(prompt_payload)}"
-                        ),
-                    }
-                ],
-                generation_config={"thinking_level": "minimal"},
-                response_format={
+        interaction, actual_repair_model = self._create_interaction_with_free_tier_fallback(
+            self.settings.gemini_model,
+            ("gemini-3.5-flash-lite", "gemini-4-hydrogen"),
+            store=False,
+            system_instruction=SYSTEM_PROMPT_REPAIR_TURN,
+            input=[
+                {
                     "type": "text",
-                    "mime_type": "application/json",
-                    "schema": REPAIR_TURN_JSON_SCHEMA,
-                },
-            )
+                    "text": (
+                        "Refine the speaker's 3 everyday candidate phrases based on their "
+                        "binary yes/no answer. Return JSON matching the schema.\n"
+                        f"{json.dumps(prompt_payload)}"
+                    ),
+                }
+            ],
+            generation_config={"thinking_level": "minimal"},
+            response_format={
+                "type": "text",
+                "mime_type": "application/json",
+                "schema": REPAIR_TURN_JSON_SCHEMA,
+            },
         )
         parsed = _parse_json_payload(_extract_interaction_text(interaction))
         candidates = _normalize_three_candidates(
@@ -914,5 +993,5 @@ class GeminiService:
             session_nonce=req.session_nonce,
             candidates=candidates,
             followup_yes_no_question=followup,
-            model_used=self.settings.gemini_model,
+            model_used=actual_repair_model,
         )

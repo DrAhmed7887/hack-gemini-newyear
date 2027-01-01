@@ -47,7 +47,11 @@ def test_live_gemini_analyze_confirm_and_tts_pipeline() -> None:
     assert analyze_resp.status_code == 200, analyze_resp.text
     analysis = analyze_resp.json()
     assert analysis["source"] == "live_gemini_api"
-    assert analysis["model_used"] == settings.gemini_model
+    assert analysis["model_used"] in {
+        settings.gemini_model,
+        "gemini-3.5-flash-lite",
+        "gemini-4-hydrogen",
+    }
     assert analysis["decision_model_used"] == settings.decision_model
     assert len(analysis["candidates"]) == 3
     assert analysis["decision_gate"]["auto_voice_allowed"] is False
@@ -95,7 +99,7 @@ def test_live_gemini_analyze_confirm_and_tts_pipeline() -> None:
     )
     assert tts_resp.status_code == 200, tts_resp.text
     tts_data = tts_resp.json()
-    assert tts_data["model_used"] == settings.tts_model
+    assert tts_data["model_used"] in {settings.tts_model, "gemini-3.8-flash-tts"}
     assert "SynthID" in tts_data["provenance_label"]
 
     wav_bytes = base64.b64decode(tts_data["audio_wav_b64"])

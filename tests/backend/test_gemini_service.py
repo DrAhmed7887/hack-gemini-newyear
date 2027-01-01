@@ -146,3 +146,93 @@ def test_extraction_and_normalization_helpers() -> None:
     assert len(normalized) == 3
     assert [c.rank for c in normalized] == [1, 2, 3]
     assert normalized[0].text == "Only one"
+
+
+def test_free_tier_fallback_cascades_on_429_quota_exhaustion() -> None:
+    from backend.config import Settings
+    from backend.gemini_service import GeminiService
+    from backend.schemas import AnalyzeRequest, KinematicsPayload
+
+    called_models: list[str] = []
+
+    class FakeInteractions:
+        def create(self, *, model: str, **kwargs: object) -> object:
+            called_models.append(model)
+            if model == "gemini-helium":
+                raise FakeTransientAPIError(429, "RESOURCE_EXHAUSTED: 20 RPD quota reached")
+            return SimpleNamespace(
+                output_text=(
+                    '{"candidates": ['
+                    '{"id": "cand_1", "rank": 1, "text": "Water, not coffee.", "viseme_match_note": "Rounded /w/."},'
+                    '{"id": "cand_2", "rank": 2, "text": "Water please.", "viseme_match_note": "Rounded /w/."},'
+                    '{"id": "cand_3", "rank": 3, "text": "Hot coffee.", "viseme_match_note": "Acoustic baseline."}'
+                    '], "viseme_rationale": "Fallback succeeded.", "binary_repair_question": "Did you ask for water?"}'
+                )
+            )
+
+    class FakeDecisions:
+        def create(self, **kwargs: object) -> object:
+            return SimpleNamespace(
+                answers={
+                    "lip_audio_conflict": SimpleNamespace(noul=0.84, confidence=0.84),
+                    "negation_flip_risk": SimpleNamespace(noul=0.79, confidence=0.79),
+                    "routing_action": SimpleNamespace(
+                        choice="highlight_negation_guard",
+                        confidence=0.82,
+                        probabilities={
+                            "confirm_3_cards": 0.14,
+                            "highlight_negation_guard": 0.82,
+                            "binary_yes_no_first": 0.04,
+                        },
+                    ),
+                }
+            )
+
+    fake_client = SimpleNamespace(interactions=FakeInteractions(), decisions=FakeDecisions())
+    settings = Settings(gemini_api_key="test-key", gemini_model="gemini-helium")
+    svc = GeminiService(
+        settings,
+        client=fake_client,
+        retry_base_delay_s=0.0,
+        retry_max_jitter_s=0.0,
+        sleep_fn=lambda _: None,
+    )
+    res = svc.analyze(
+        AnalyzeRequest(
+            kinematics=KinematicsPayload(
+                fps=30,
+                frame_count=60,
+                bilabial_closure_count=2,
+                longest_bilabial_seal_ms=130,
+                mouth_close_peak=0.75,
+                mouth_pucker_peak=0.45,
+                jaw_open_peak=0.40,
+                head_shake_detected=True,
+                head_nod_detected=False,
+            )
+        )
+    )
+    assert res.model_used == "gemini-3.5-flash-lite"
+    assert res.decision_gate.auto_voice_allowed is False
+    # Daily RPD quota exhaustion fast-fails in 1 call and skips helium on the next call via circuit breaker
+    assert called_models == ["gemini-helium", "gemini-3.5-flash-lite"]
+
+    res2 = svc.analyze(
+        AnalyzeRequest(
+            kinematics=KinematicsPayload(
+                fps=30,
+                frame_count=60,
+                bilabial_closure_count=1,
+                longest_bilabial_seal_ms=110,
+                mouth_close_peak=0.70,
+                mouth_pucker_peak=0.30,
+                jaw_open_peak=0.35,
+                head_shake_detected=False,
+                head_nod_detected=False,
+            )
+        )
+    )
+    assert res2.model_used == "gemini-3.5-flash-lite"
+    assert called_models == ["gemini-helium", "gemini-3.5-flash-lite", "gemini-3.5-flash-lite"]
+
+
