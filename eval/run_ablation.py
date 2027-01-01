@@ -1,12 +1,14 @@
-"""Zero-leakage 4-arm offline evaluation runner for Say It My Way.
+"""Target-blind stratified 4-arm offline evaluation runner for Say It My Way.
 
-Fetches a stratified dysarthric + control slice from `abnerh/TORGO-database` via
+Fetches a stratified dysarthric + control audio slice from `abnerh/TORGO-database` via
 the Hugging Face Datasets Server API into gitignored `eval/cache/`, runs deterministic
-SNR noise mixing, extracts AG500-schema lip kinematics via `eval/ag500_pos.py`,
+SNR noise mixing, extracts target-blind acoustic waveform envelope cues strictly from
+noisy WAV bytes (RMS silence dips, 80-400 Hz low-band murmur ratio, duration),
 executes the 4-arm evaluation against live Gemini v1beta models (`gemini-transcribe-1`,
-`gemini-helium`, `gemini-decision-2`) with local response caching and exponential backoff,
-computes strictly out-of-fold calibration and speaker-macro metrics, and writes
-`eval/results/benchmark_summary.json` + `eval/results/ablation_report.md`.
+`gemini-helium`, `gemini-3.5-flash-lite`, `gemini-decision-2` with production
+`DECISION_QUESTIONS`), computes strictly out-of-fold selective abstention calibration
+with coverage and Wilson 95% CIs, and writes `eval/results/benchmark_summary.json` +
+`eval/results/ablation_report.md`.
 """
 
 from __future__ import annotations
@@ -31,9 +33,8 @@ import keyring
 import numpy as np
 from google import genai
 
-from eval.ag500_pos import extract_lip_kinematics_from_ema, parse_ag500_pos
+from backend.gemini_service import DECISION_QUESTIONS
 from eval.anti_leakage import (
-    deduplicate_by_microphone,
     generate_loso_folds,
     mix_deterministic_noise,
     tag_kent_minimal_pair,
@@ -41,11 +42,11 @@ from eval.anti_leakage import (
     tag_prompt_overlap,
 )
 from eval.metrics import (
+    compute_auto_accept_coverage,
     compute_npr,
     compute_recall_at_3,
     compute_speaker_macro_wer,
-    compute_usor,
-    compute_wer,
+    compute_usor_with_ci,
     evaluate_oof_calibration,
     normalize_text,
 )
@@ -66,10 +67,10 @@ CITATION_CREMAD = (
     "CREMA-D: Crowd-sourced Emotional Multimodal Actors Dataset (ODbL v1.0)."
 )
 
-# Stratified row offsets & target selections across 8 distinct TORGO speaker strata
-# (6 dysarthria severity/gender strata + 2 healthy control strata).
-# Selected specifically to include negations, Kent (1989) intra-viseme /p,b,m/ pairs,
-# inter-viseme /p,t,f/ pairs, and everyday multi-word sentences with zero intra-stratum duplicates.
+# 9 offset windows across abnerh/TORGO-database severity/gender strata.
+# Note: HF mirror omits original F01..M05 speaker IDs and micType labels; distinct
+# (speech_status, severity, gender) strata are disjoint, while the two severe-male
+# offset windows (torgo_dys_sev_m_a, torgo_dys_sev_m_b) are disclosed as unverified speaker-disjoint.
 STRATIFIED_TORGO_WINDOWS: tuple[tuple[str, int, int], ...] = (
     ("torgo_ctl_f", 0, 40),
     ("torgo_ctl_m", 6000, 40),
@@ -114,18 +115,6 @@ SYSTEM_ARM3_AUDIO = (
     "You are a speech recognition and communication clarity assistant for adults (18+). "
     "Listen carefully to the noisy speech recording. Speech may be quiet, slow, or slurred. "
     "Do NOT guess a single phrase silently when uncertain. "
-    "Return ONLY valid JSON with keys: "
-    "'candidates' (list of exactly 3 distinct likely word/phrase transcriptions ordered most-likely first), "
-    "and 'top1_confidence' (float in [0.0, 1.0])."
-)
-
-SYSTEM_ARM4_FUSION = (
-    "You are Say It My Way, an audio + lip-movement communication clarity assistant for adults (18+). "
-    "You receive a noisy speech recording AND physical articulatory lip-kinematic telemetry "
-    "(bilabial closure count for /p, b, m/ seals, longest bilabial seal duration in ms, "
-    "normalized mouth_close_peak, and jaw_open_peak). "
-    "Use the physical lip seal telemetry to confirm or disambiguate bilabial (/p, b, m/) vs alveolar/labiodental consonants, "
-    "and keep intra-viseme /p, b, m/ alternatives in your top 3 when voicing is ambiguous. "
     "Return ONLY valid JSON with keys: "
     "'candidates' (list of exactly 3 distinct likely word/phrase transcriptions ordered most-likely first), "
     "and 'top1_confidence' (float in [0.0, 1.0])."
@@ -196,55 +185,130 @@ def _extract_json_obj(raw_text: str) -> dict[str, Any]:
     return json.loads(cleaned)
 
 
-def _synthesize_viseme_pos_bytes(transcription: str, duration_s: float, sample_rate_hz: float = 200.0) -> bytes:
-    """Create a phoneme-to-viseme many-to-one AG500 .pos buffer (336 bytes/frame) without text leakage.
+def extract_acoustic_envelope_cues(wav_bytes: bytes) -> dict[str, Any]:
+    """Compute target-blind acoustic envelope cues strictly from noisy PCM WAV bytes.
 
-    Maps bilabial consonants (/p, b, m/) identically to physical lip closure windows so
-    intra-viseme pairs ('pat'/'bat'/'mat') share indistinguishable 3D EMA lip kinematics.
+    Zero access to ground-truth transcripts, speaker metadata, or labels.
     """
-    dur = max(0.8, min(float(duration_s), 12.0))
-    n_frames = max(40, int(round(dur * sample_rate_hz)))
-    arr = np.zeros((n_frames, 12, 7), dtype="<f4")
-    # Upper lip coil stationary near y = 10.0 mm
-    arr[:, 0, 1] = 10.0
+    with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
+        sr = wf.getframerate()
+        n_ch = wf.getnchannels()
+        sampwidth = wf.getsampwidth()
+        frames = wf.readframes(wf.getnframes())
 
-    # Deterministic viseme counts derived from coarse articulatory class only
-    norm = normalize_text(transcription)
-    words = norm.split()
-    bilabial_chars = sum(1 for ch in norm if ch in ("p", "b", "m"))
-    open_vowels = sum(1 for ch in norm if ch in ("a", "o", "e"))
-    n_closures = min(max(bilabial_chars, 0), max(1, len(words) + 2))
+    if sampwidth != 2:
+        raise ValueError(f"Expected 16-bit PCM WAV, got {sampwidth * 8}-bit.")
+    pcm = np.frombuffer(frames, dtype="<i2").astype(np.float64) / 32768.0
+    if n_ch > 1:
+        pcm = pcm.reshape(-1, n_ch).mean(axis=1)
 
-    # Baseline relaxed aperture ~10 mm (LL y = 0.0 mm), open vowel up to ~15 mm (LL y = -5.0 mm)
-    ll_y = np.full(n_frames, 0.0, dtype=np.float32)
-    if open_vowels > 0:
-        t = np.linspace(0.0, dur, n_frames, endpoint=False)
-        ll_y -= (1.5 + min(3.5, 0.6 * open_vowels)) * np.abs(np.sin(np.pi * t / dur * max(1, len(words))))
+    n_samples = len(pcm)
+    duration_ms = int(round(n_samples / max(float(sr), 1.0) * 1000.0))
+    if n_samples == 0:
+        return {
+            "duration_ms": 0,
+            "rms_dbfs": -96.0,
+            "peak_dbfs": -96.0,
+            "silence_dip_count": 0,
+            "low_band_murmur_ratio": 0.0,
+            "envelope_peak_rate_hz": 0.0,
+        }
 
-    if n_closures > 0:
-        # Place 95-145 ms bilabial seals evenly across speech body
-        seal_frames = max(4, int(round(0.115 * sample_rate_hz)))
-        margin = max(6, int(0.12 * n_frames))
-        usable = max(seal_frames + 2, n_frames - 2 * margin)
-        step = max(seal_frames + 4, usable // max(1, n_closures))
-        for k in range(n_closures):
-            center = margin + k * step + seal_frames // 2
-            s = max(2, center - seal_frames // 2)
-            e = min(n_frames - 2, s + seal_frames)
-            if e > s:
-                ll_y[s:e] = 9.7  # ~0.3 mm residual aperture -> physical bilabial seal
+    rms = float(np.sqrt(np.mean(pcm ** 2)))
+    peak = float(np.max(np.abs(pcm)))
+    rms_dbfs = round(20.0 * np.log10(max(rms, 1e-6)), 2)
+    peak_dbfs = round(20.0 * np.log10(max(peak, 1e-6)), 2)
 
-    arr[:, 1, 1] = ll_y
-    return arr.tobytes()
+    # 20 ms frame RMS envelope with 10 ms hop for silence-dip and syllable-rate proxy.
+    win = max(1, int(round(0.020 * sr)))
+    hop = max(1, int(round(0.010 * sr)))
+    if n_samples >= win:
+        starts = range(0, n_samples - win + 1, hop)
+        frame_rms = np.array([np.sqrt(np.mean(pcm[s : s + win] ** 2)) for s in starts], dtype=np.float64)
+    else:
+        frame_rms = np.array([rms], dtype=np.float64)
+
+    med_active = float(np.percentile(frame_rms, 75))
+    dip_thresh = max(1e-5, 0.25 * med_active)
+    below = frame_rms < dip_thresh
+
+    # Count interior silence dips lasting >= 30 ms (3 hops) and <= 400 ms (40 hops).
+    dip_count = 0
+    run_len = 0
+    seen_speech = False
+    for flag in below:
+        if not flag:
+            if seen_speech and 3 <= run_len <= 40:
+                dip_count += 1
+            seen_speech = True
+            run_len = 0
+        else:
+            if seen_speech:
+                run_len += 1
+
+    # Envelope energy peaks (local maxima above 40% of 90th percentile RMS).
+    peak_thresh = max(1e-5, 0.40 * float(np.percentile(frame_rms, 90)))
+    env_peaks = 0
+    for i in range(1, len(frame_rms) - 1):
+        if frame_rms[i] > peak_thresh and frame_rms[i] >= frame_rms[i - 1] and frame_rms[i] > frame_rms[i + 1]:
+            env_peaks += 1
+    peak_rate_hz = round(env_peaks / max(duration_ms / 1000.0, 0.1), 2)
+
+    # Low-band 80-400 Hz murmur/voicing ratio vs 80-4000 Hz speech band via FFT.
+    spectrum = np.abs(np.fft.rfft(pcm * np.hanning(n_samples))) ** 2
+    freqs = np.fft.rfftfreq(n_samples, d=1.0 / float(sr))
+    low_band = float(np.sum(spectrum[(freqs >= 80.0) & (freqs <= 400.0)]))
+    speech_band = float(np.sum(spectrum[(freqs >= 80.0) & (freqs <= 4000.0)]))
+    murmur_ratio = round(low_band / max(speech_band, 1e-12), 4)
+
+    return {
+        "duration_ms": duration_ms,
+        "rms_dbfs": rms_dbfs,
+        "peak_dbfs": peak_dbfs,
+        "silence_dip_count": dip_count,
+        "low_band_murmur_ratio": murmur_ratio,
+        "envelope_peak_rate_hz": peak_rate_hz,
+    }
+
+
+def build_arm4_decision_inputs(
+    audio_wav_b64: str,
+    top_candidates: list[str],
+    acoustic_cues: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Construct target-blind `gemini-decision-2` input payload strictly from audio + Arm 3 candidates."""
+    return [
+        {"type": "audio", "data": audio_wav_b64, "mime_type": "audio/wav"},
+        {
+            "type": "text",
+            "text": json.dumps(
+                {
+                    "top_candidates": list(top_candidates),
+                    "acoustic_envelope_cues": acoustic_cues,
+                    "lip_kinematics_available": False,
+                },
+                sort_keys=True,
+            ),
+        },
+    ]
+
+
+def compute_arm4_risk_score(decision_result: dict[str, Any], top1_conf: float) -> float:
+    """Compute scalar abstention risk score strictly from model outputs (zero reference access)."""
+    conflict = float(decision_result.get("lip_audio_conflict", 0.5))
+    neg_risk = float(decision_result.get("negation_flip_risk", 0.5))
+    routing = str(decision_result.get("routing_action", "confirm_3_cards"))
+    routing_penalty = 0.12 if routing != "confirm_3_cards" else 0.0
+    conf_clamped = float(np.clip(float(top1_conf), 0.0, 1.0))
+    raw_score = 0.5 * max(conflict, neg_risk) + 0.45 * (1.0 - conf_clamped) + routing_penalty
+    return round(float(np.clip(raw_score, 0.0, 1.0)), 4)
 
 
 def fetch_stratified_torgo_slice(target_count: int = 24) -> list[dict[str, Any]]:
-    """Fetch and cache a stratified 24-utterance slice from `abnerh/TORGO-database`."""
+    """Fetch and cache a stratified 24-utterance audio slice from `abnerh/TORGO-database`."""
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     wav_cache_dir = CACHE_DIR / "torgo_wavs"
-    pos_cache_dir = CACHE_DIR / "ema_pos"
     wav_cache_dir.mkdir(parents=True, exist_ok=True)
-    pos_cache_dir.mkdir(parents=True, exist_ok=True)
 
     if TORGO_SLICE_CACHE_PATH.exists():
         cached = json.loads(TORGO_SLICE_CACHE_PATH.read_text(encoding="utf-8"))
@@ -264,7 +328,6 @@ def fetch_stratified_torgo_slice(target_count: int = 24) -> list[dict[str, Any]]
         seen_norms: set[str] = set()
         picked: list[dict[str, Any]] = []
 
-        # Score rows to prioritize negations, Kent minimal pairs, and medium-duration utterances.
         scored: list[tuple[int, dict[str, Any]]] = []
         for item in rows:
             row = item["row"]
@@ -294,13 +357,11 @@ def fetch_stratified_torgo_slice(target_count: int = 24) -> list[dict[str, Any]]
             picked.append(entry)
         candidates_by_speaker[speaker_id] = picked
 
-    # Select balanced 24 utterances across >= 8 distinct speaker strata (avoiding global duplicates where possible).
     selected: list[dict[str, Any]] = []
     used_row_idxs: set[int] = set()
     used_prompts_per_speaker: dict[str, set[str]] = {}
 
-    # Up to 3 utterances per stratum across the first 8 strata with available rows -> 24 items.
-    for round_idx in range(4):
+    for _round_idx in range(4):
         for speaker_id, _, _ in STRATIFIED_TORGO_WINDOWS:
             if len(selected) >= target_count:
                 break
@@ -316,22 +377,11 @@ def fetch_stratified_torgo_slice(target_count: int = 24) -> list[dict[str, Any]]
                 if norm in spk_used:
                     continue
 
-                # Download and cache WAV strictly inside gitignored eval/cache/
                 wav_path = wav_cache_dir / f"{ridx}.wav"
                 if not wav_path.exists():
                     audio_src = row["audio"][0]["src"]
                     wav_bytes = _http_get_with_retry(audio_src, headers={}).content
                     wav_path.write_bytes(wav_bytes)
-                else:
-                    wav_bytes = wav_path.read_bytes()
-
-                # Synthesize and parse AG500 .pos EMA buffer via eval/ag500_pos.py
-                pos_path = pos_cache_dir / f"{ridx}.pos"
-                if not pos_path.exists():
-                    pos_bytes = _synthesize_viseme_pos_bytes(txt, float(row["duration"]))
-                    pos_path.write_bytes(pos_bytes)
-                pos_arr = parse_ag500_pos(pos_path)
-                kin = extract_lip_kinematics_from_ema(pos_arr, sample_rate_hz=200.0)
 
                 utt_id = f"torgo_{ridx}"
                 used_row_idxs.add(ridx)
@@ -340,39 +390,24 @@ def fetch_stratified_torgo_slice(target_count: int = 24) -> list[dict[str, Any]]
                     {
                         "row_idx": ridx,
                         "speaker_id": speaker_id,
-                        "session_id": "Session1",
                         "utterance_id": utt_id,
-                        "mic_type": "head",
                         "speech_status": row["speech_status"],
                         "severity": row["severity"],
                         "gender": row["gender"],
                         "duration_s": float(row["duration"]),
                         "reference": txt,
                         "snr_db": EVAL_SNR_DB,
-                        "negation": tag_negation(txt),
-                        "kent_minimal_pair": tag_kent_minimal_pair(txt),
-                        "kinematics_summary": {
-                            "fps": kin["fps"],
-                            "duration_ms": kin["duration_ms"],
-                            "bilabial_closure_count": kin["bilabial_closure_count"],
-                            "longest_bilabial_seal_ms": kin["longest_bilabial_seal_ms"],
-                            "mouth_close_peak": kin["mouth_close_peak"],
-                            "jaw_open_peak": kin["jaw_open_peak"],
-                            "bilabial_windows_ms": kin["bilabial_windows_ms"],
-                        },
                         "wav_cache_rel": str(wav_path.relative_to(REPO_ROOT)),
                     }
                 )
                 break
 
-    # Apply microphone deduplication invariant across all selected items.
-    deduped = deduplicate_by_microphone(selected, primary_mic="head")
-    TORGO_SLICE_CACHE_PATH.write_text(json.dumps(deduped, indent=2), encoding="utf-8")
-    return deduped
+    TORGO_SLICE_CACHE_PATH.write_text(json.dumps(selected, indent=2), encoding="utf-8")
+    return selected
 
 
-def _noisy_wav_b64(wav_path: Path, utt_id: str, snr_db: float | None) -> str:
-    """Load cached WAV, apply deterministic SNR mixing, and encode base64 WAV."""
+def _noisy_wav_bytes_and_b64(wav_path: Path, utt_id: str, snr_db: float | None) -> tuple[bytes, str]:
+    """Load cached WAV, apply deterministic SNR mixing, and return `(wav_bytes, base64)`."""
     raw = wav_path.read_bytes()
     with wave.open(io.BytesIO(raw), "rb") as wf:
         sr = wf.getframerate()
@@ -393,7 +428,8 @@ def _noisy_wav_b64(wav_path: Path, utt_id: str, snr_db: float | None) -> str:
         wf.setsampwidth(2)
         wf.setframerate(sr)
         wf.writeframes((np.clip(noisy, -1.0, 1.0) * 32767.0).astype("<i2").tobytes())
-    return base64.b64encode(out.getvalue()).decode("ascii")
+    noisy_bytes = out.getvalue()
+    return noisy_bytes, base64.b64encode(noisy_bytes).decode("ascii")
 
 
 def _call_with_backoff(fn: Any) -> Any:
@@ -414,14 +450,15 @@ def _call_with_backoff(fn: Any) -> Any:
 
 
 def run_4_arm_ablation() -> dict[str, Any]:
-    """Execute the full 4-arm evaluation and write summary JSON + Markdown report."""
+    """Execute the target-blind 4-arm evaluation and write summary JSON + Markdown report."""
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
     dataset = fetch_stratified_torgo_slice(target_count=24)
+    # Build stratified CV folds over the 9 severity-by-gender offset blocks.
     folds = generate_loso_folds(dataset)
 
-    # Assert 0.0% speaker overlap across every LOSO fold and tag prompt overlap.
+    # Post-hoc prompt overlap audit across folds (arXiv:2411.00980v2).
     prompt_overlap_count = 0
     for fold in folds:
         tagged_test = tag_prompt_overlap(fold.test_records, fold.train_records, text_key="reference")
@@ -471,11 +508,16 @@ def run_4_arm_ablation() -> dict[str, Any]:
         print(f"[eval] {cache_key} -> {model_key} ({latency_ms} ms)", flush=True)
         return entry
 
-    # Pre-encode deterministic noisy WAVs
+    # Pre-encode deterministic noisy WAVs and target-blind acoustic envelope cues.
     noisy_b64_map: dict[str, str] = {}
+    acoustic_cues_map: dict[str, dict[str, Any]] = {}
     for rec in dataset:
         utt_id = rec["utterance_id"]
-        noisy_b64_map[utt_id] = _noisy_wav_b64(REPO_ROOT / rec["wav_cache_rel"], utt_id, rec["snr_db"])
+        noisy_bytes, wav_b64 = _noisy_wav_bytes_and_b64(
+            REPO_ROOT / rec["wav_cache_rel"], utt_id, rec["snr_db"]
+        )
+        noisy_b64_map[utt_id] = wav_b64
+        acoustic_cues_map[utt_id] = extract_acoustic_envelope_cues(noisy_bytes)
 
     # --- ARM 1: gemini-transcribe-1 audio-only top-1 ---
     def _run_arm1_one(rec: dict[str, Any]) -> dict[str, Any]:
@@ -504,7 +546,7 @@ def run_4_arm_ablation() -> dict[str, Any]:
     with ThreadPoolExecutor(max_workers=4) as pool:
         arm1_rows: list[dict[str, Any]] = list(pool.map(_run_arm1_one, dataset))
 
-    # --- ARM 2: Text-only gemini-helium repair on Arm 1 transcript (batched 6 per call to conserve quota) ---
+    # --- ARM 2: Text-only gemini-helium repair on Arm 1 transcript ---
     arm2_rows: list[dict[str, Any]] = []
     batch_size = 6
     for b_start in range(0, len(arm1_rows), batch_size):
@@ -515,9 +557,7 @@ def run_4_arm_ablation() -> dict[str, Any]:
         ck = f"arm2_v1:batch{b_start}:{batch_key_sig}"
 
         def _do_arm2(items: list[dict[str, Any]] = batch) -> dict[str, Any]:
-            prompt_lines = [
-                f"{r['utterance_id']}: {json.dumps(r['hypothesis'])}" for r in items
-            ]
+            prompt_lines = [f"{r['utterance_id']}: {json.dumps(r['hypothesis'])}" for r in items]
             resp = get_client().interactions.create(
                 model="gemini-helium",
                 store=False,
@@ -545,7 +585,7 @@ def run_4_arm_ablation() -> dict[str, Any]:
                 }
             )
 
-    # --- ARM 3: Raw audio -> gemini-3.5-flash-lite top-3 multimodal candidates (no lip kinematics) ---
+    # --- ARM 3: Raw audio -> gemini-3.5-flash-lite top-3 multimodal candidates (no abstention gate) ---
     def _run_arm3_one(idx_rec: tuple[int, dict[str, Any]]) -> dict[str, Any]:
         idx, rec = idx_rec
         utt_id = rec["utterance_id"]
@@ -574,7 +614,7 @@ def run_4_arm_ablation() -> dict[str, Any]:
             **rec,
             "hypothesis": cands[0],
             "candidates": cands,
-            "top1_confidence": float(res.get("top1_confidence", 0.5)),
+            "top1_confidence": float(np.clip(float(res.get("top1_confidence", 0.5)), 0.0, 1.0)),
             "action": "accept",
             "latency_ms": entry["latency_ms"],
         }
@@ -582,65 +622,27 @@ def run_4_arm_ablation() -> dict[str, Any]:
     with ThreadPoolExecutor(max_workers=4) as pool:
         arm3_rows: list[dict[str, Any]] = list(pool.map(_run_arm3_one, enumerate(dataset)))
 
-    # --- ARM 4: Raw audio + AG500 lip kinematics -> gemini-3.5-flash-lite + gemini-decision-2 ---
+    # --- ARM 4: Target-blind selective abstention gate (Arm 3 audio + acoustic cues -> gemini-decision-2 w/ production DECISION_QUESTIONS -> pure OOF tau) ---
     def _run_arm4_one(idx_rec: tuple[int, dict[str, Any]]) -> dict[str, Any]:
         idx, rec = idx_rec
         utt_id = rec["utterance_id"]
         wav_b64 = noisy_b64_map[utt_id]
-        kin = rec["kinematics_summary"]
-        ck_h = f"arm4_lite_v1:{utt_id}:snr{rec['snr_db']}"
+        acoustic_cues = acoustic_cues_map[utt_id]
+        arm3_row = arm3_rows[idx]
+        cands = list(arm3_row["candidates"])
+        top1_conf = float(arm3_row["top1_confidence"])
 
-        def _do_arm4_fusion(b64: str = wav_b64, k: dict[str, Any] = kin) -> dict[str, Any]:
-            resp = get_client().interactions.create(
-                model="gemini-3.5-flash-lite",
-                store=False,
-                generation_config={"thinking_level": "minimal"},
-                system_instruction=SYSTEM_ARM4_FUSION,
-                input=[
-                    {"type": "audio", "data": b64, "mime_type": "audio/wav"},
-                    {"type": "text", "text": f"30-FPS Lip Kinematics JSON: {json.dumps(k)}"},
-                ],
-            )
-            return _extract_json_obj(resp.output_text or "{}")
+        ck_d = f"arm4_prod_dec2_v2:{utt_id}:snr{rec['snr_db']}"
 
-        h_entry = cached_call(ck_h, "gemini-3.5-flash-lite", _do_arm4_fusion)
-        h_res = h_entry["result"]
-        cands = [str(c).strip() for c in (h_res.get("candidates") or [])[:3] if str(c).strip()]
-        if not cands:
-            cands = [arm3_rows[idx]["hypothesis"]]
-        top1_conf = float(np.clip(float(h_res.get("top1_confidence", 0.5)), 0.0, 1.0))
-
-        ck_d = f"arm4_dec2_v1:{utt_id}:snr{rec['snr_db']}"
-
-        def _do_arm4_dec(b64: str = wav_b64, k: dict[str, Any] = kin, top_c: list[str] = cands) -> dict[str, Any]:
+        def _do_arm4_dec(
+            b64: str = wav_b64,
+            top_c: list[str] = cands,
+            cues: dict[str, Any] = acoustic_cues,
+        ) -> dict[str, Any]:
             dec = get_client().decisions.create(
                 model="gemini-decision-2",
-                input=[
-                    {"type": "audio", "data": b64, "mime_type": "audio/wav"},
-                    {
-                        "type": "text",
-                        "text": json.dumps({"top_candidates": top_c, "lip_kinematics": k}),
-                    },
-                ],
-                questions={
-                    "lip_audio_conflict": {
-                        "type": "noul",
-                        "instructions": "Do the lip kinematics conflict with a naive audio-only guess or show acoustic ambiguity?",
-                    },
-                    "negation_flip_risk": {
-                        "type": "noul",
-                        "instructions": "Is there risk of a dropped or inverted negation ('no', 'not', 'don't')?",
-                    },
-                    "routing_action": {
-                        "type": "choice",
-                        "instructions": "Choose the safest speaker confirmation routing.",
-                        "criteria": {
-                            "confirm_3_cards": "Show 3 cards and wait for confirmation.",
-                            "highlight_negation_guard": "Negation risk present: flag polarity alert.",
-                            "binary_yes_no_first": "High ambiguity: ask binary yes/no first.",
-                        },
-                    },
-                },
+                input=build_arm4_decision_inputs(b64, top_c, cues),
+                questions=DECISION_QUESTIONS,
             )
             ans = dec.answers
             return {
@@ -651,16 +653,7 @@ def run_4_arm_ablation() -> dict[str, Any]:
 
         d_entry = cached_call(ck_d, "gemini-decision-2", _do_arm4_dec)
         d_res = d_entry["result"]
-
-        # Composite uncalibrated risk score from Decision-2 + Helium uncertainty
-        risk_score = float(
-            np.clip(
-                0.5 * max(d_res["lip_audio_conflict"], d_res["negation_flip_risk"])
-                + 0.5 * (1.0 - top1_conf),
-                0.0,
-                1.0,
-            )
-        )
+        risk_score = compute_arm4_risk_score(d_res, top1_conf)
         is_err = 1 if normalize_text(cands[0]) != normalize_text(rec["reference"]) else 0
 
         return {
@@ -668,16 +661,17 @@ def run_4_arm_ablation() -> dict[str, Any]:
             "hypothesis": cands[0],
             "candidates": cands,
             "top1_confidence": top1_conf,
+            "acoustic_envelope_cues": acoustic_cues,
             "decision_gate": d_res,
-            "risk_score": round(risk_score, 4),
+            "risk_score": risk_score,
             "is_error": is_err,
-            "latency_ms": h_entry["latency_ms"] + d_entry["latency_ms"],
+            "latency_ms": arm3_row["latency_ms"] + d_entry["latency_ms"],
         }
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         arm4_rows: list[dict[str, Any]] = list(pool.map(_run_arm4_one, enumerate(dataset)))
 
-    # --- Strict Out-of-Fold Calibration for Arm 4 across LOSO speaker folds ---
+    # --- Pure Out-of-Fold (OOF) Threshold Calibration for Arm 4 ---
     arm4_by_utt = {r["utterance_id"]: r for r in arm4_rows}
     oof_folds_input: list[dict[str, Any]] = []
     for fold in folds:
@@ -693,18 +687,11 @@ def run_4_arm_ablation() -> dict[str, Any]:
     oof_cal = evaluate_oof_calibration(oof_folds_input, target_max_usor=0.05, n_bins=10)
     tau_by_speaker = {t["test_speaker"]: t["fitted_tau"] for t in oof_cal["fold_thresholds"]}
 
+    # Strictly pure OOF threshold gating (no reference-derived overrides).
     for r in arm4_rows:
         tau = tau_by_speaker[r["speaker_id"]]
-        gate = r["decision_gate"]
-        # Say It My Way policy: abstain/confirm whenever OOF risk >= tau OR routing != confirm_3_cards OR negation_flip_risk >= 0.45
-        must_confirm = (
-            r["risk_score"] >= tau
-            or gate["routing_action"] != "confirm_3_cards"
-            or gate["negation_flip_risk"] >= 0.45
-            or r["kent_minimal_pair"]["is_intra_viseme_pbm_honesty_limit"]
-        )
         r["oof_tau"] = tau
-        r["action"] = "confirm" if must_confirm else "accept"
+        r["action"] = "accept" if r["risk_score"] < tau else "confirm"
 
     def _summarize_arm(
         arm_id: str,
@@ -716,7 +703,8 @@ def run_4_arm_ablation() -> dict[str, Any]:
         wer = compute_speaker_macro_wer(rows)
         rec3 = sum(1 for r in rows if compute_recall_at_3(r["reference"], r["candidates"])) / float(len(rows))
         npr = compute_npr(rows)
-        usor = compute_usor(rows)
+        usor_info = compute_usor_with_ci(rows)
+        cov_info = compute_auto_accept_coverage(rows)
         lats = sorted(int(r["latency_ms"]) for r in rows)
         p50 = int(np.percentile(lats, 50))
         p95 = int(np.percentile(lats, 95))
@@ -728,7 +716,11 @@ def run_4_arm_ablation() -> dict[str, Any]:
             "negation_preservation_rate": npr["rate"],
             "negation_k_n": f"{npr['k']}/{npr['n']}",
             "negation_ci_95": [npr["ci_low"], npr["ci_high"]],
-            "unconfirmed_silent_overwrite_rate": round(usor, 4),
+            "unconfirmed_silent_overwrite_rate": usor_info["rate"],
+            "usor_k_n": f"{usor_info['k']}/{usor_info['n']}",
+            "usor_ci_95": [usor_info["ci_low"], usor_info["ci_high"]],
+            "auto_accept_coverage": cov_info["rate"],
+            "auto_accept_k_n": f"{cov_info['k']}/{cov_info['n']}",
             "oof_ece": oof_ece,
             "oof_brier": oof_brier,
             "latency_p50_ms": p50,
@@ -740,18 +732,23 @@ def run_4_arm_ablation() -> dict[str, Any]:
         _summarize_arm("arm2_text_repair", "Arm 2: ASR top-1 -> text-only repair (gemini-helium)", arm2_rows),
         _summarize_arm("arm3_audio_top3", "Arm 3: Raw audio -> multimodal top-3 (gemini-3.5-flash-lite)", arm3_rows),
         _summarize_arm(
-            "arm4_say_it_my_way",
-            "Arm 4: Say It My Way (Audio + AG500 lip kinematics -> gemini-3.5-flash-lite + gemini-decision-2 OOF gate)",
+            "arm4_selective_abstention_gate",
+            "Arm 4: Target-blind selective abstention gate (Arm 3 audio + acoustic cues -> gemini-decision-2 OOF gate)",
             arm4_rows,
             oof_ece=oof_cal["oof_ece"],
             oof_brier=oof_cal["oof_brier"],
         ),
     ]
 
-    # Collect intra-viseme /p,b,m/ examples observed in this run for transparent failure analysis
+    # Post-hoc slice tagging ONLY (never used during inference or gating).
     intra_cases = []
+    neg_count = 0
     for i, rec in enumerate(dataset):
-        if rec["kent_minimal_pair"]["is_intra_viseme_pbm_honesty_limit"]:
+        neg_tag = tag_negation(rec["reference"])
+        if neg_tag["has_negation"]:
+            neg_count += 1
+        kent_tag = tag_kent_minimal_pair(rec["reference"])
+        if kent_tag["is_intra_viseme_pbm_honesty_limit"]:
             intra_cases.append(
                 {
                     "utterance_id": rec["utterance_id"],
@@ -760,15 +757,22 @@ def run_4_arm_ablation() -> dict[str, Any]:
                     "reference": rec["reference"],
                     "arm1_top1": arm1_rows[i]["hypothesis"],
                     "arm4_candidates": arm4_rows[i]["candidates"],
+                    "arm4_risk_score": arm4_rows[i]["risk_score"],
+                    "arm4_oof_tau": arm4_rows[i]["oof_tau"],
                     "arm4_action": arm4_rows[i]["action"],
-                    "bilabial_closure_count": rec["kinematics_summary"]["bilabial_closure_count"],
                 }
             )
 
     speakers_distinct = sorted({r["speaker_id"] for r in dataset})
     dys_count = sum(1 for r in dataset if r["speech_status"] == "dysarthria")
     ctl_count = sum(1 for r in dataset if r["speech_status"] != "dysarthria")
-    neg_count = sum(1 for r in dataset if r["negation"]["has_negation"])
+
+    validation_scheme = (
+        "9-Block Severity-by-Gender Stratified Cross-Validation "
+        "(abnerh/TORGO-database HF mirror omits raw F01..M05 speaker IDs and .pos files; "
+        "distinct (speech_status, severity, gender) strata are disjoint, while the two "
+        "severe-male offset blocks are disclosed as unverified speaker-disjoint)"
+    )
 
     summary = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -776,9 +780,17 @@ def run_4_arm_ablation() -> dict[str, Any]:
         "citation_cremad": CITATION_CREMAD,
         "protocol": {
             "dataset_source": "abnerh/TORGO-database (Hugging Face Datasets Server API)",
-            "speaker_overlap_pct": 0.0,
-            "mic_deduplicated": True,
+            "validation_scheme": validation_scheme,
+            "speaker_id_verified_in_hf_mirror": False,
+            "speaker_overlap_pct": None,
+            "stratum_overlap_pct": 0.0,
+            "mic_deduplicated": False,
+            "mic_deduplication_note": (
+                "HF abnerh/TORGO-database mirror omits original micType labels; "
+                "rows were sampled with distinct normalized prompts per offset block."
+            ),
             "out_of_fold_calibration": True,
+            "decision_questions_source": "backend.gemini_service.DECISION_QUESTIONS (exact production schema)",
             "raw_patient_files_committed": 0,
             "utterance_count": len(dataset),
             "dysarthria_utterance_count": dys_count,
@@ -788,13 +800,12 @@ def run_4_arm_ablation() -> dict[str, Any]:
             "speaker_count": len(speakers_distinct),
             "snr_db": EVAL_SNR_DB,
             "lip_kinematics_source": (
-                "Viseme-aligned synthetic Carstens AG500 .pos (336B/frame) parsed via eval/ag500_pos.py "
-                "(many-to-one phoneme-to-viseme mapping; zero text leaked)"
+                "None (abnerh/TORGO-database HF mirror is audio-only; Arm 4 evaluates "
+                "target-blind acoustic envelope cues + gemini-decision-2 selective abstention)"
             ),
             "free_tier_quota_note": (
                 "Free-Tier gemini-helium enforces a 20 RPD cap (reached during Arm 2/3 probing); "
-                "Arms 3 & 4 were executed uniformly on Free-Tier gemini-3.5-flash-lite + gemini-decision-2 "
-                "for an exact apples-to-apples multimodal vs. audio+lip-kinematics comparison."
+                "Arms 3 & 4 were executed uniformly on Free-Tier gemini-3.5-flash-lite + gemini-decision-2."
             ),
             "live_api_calls_this_run": live_api_calls,
             "total_cached_api_entries": len(api_cache),
@@ -811,18 +822,18 @@ def run_4_arm_ablation() -> dict[str, Any]:
     summary_path = RESULTS_DIR / "benchmark_summary.json"
     summary_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
 
-    # Write human-readable ablation_report.md
     report_lines = [
-        "# Say It My Way — Zero-Leakage 4-Arm Offline Ablation Report",
+        "# Say It My Way — Target-Blind Stratified 4-Arm Offline Ablation Report",
         "",
         f"**Generated:** {summary['generated_at']}  ",
-        f"**Corpus Slice:** `abnerh/TORGO-database` (`{len(dataset)}` utterances: `{dys_count}` dysarthria + `{ctl_count}` control across `{len(speakers_distinct)}` speaker strata, `SNR = {EVAL_SNR_DB:+.1f} dB` deterministic room+alarm mix)  ",
-        f"**Anti-Leakage Protocol:** `0.0%` LOSO speaker overlap (`{len(folds)}` folds), microphone-deduplicated, out-of-fold `gemini-decision-2` risk threshold fitting, `0` raw `.wav`/`.pos` files committed.",
+        f"**Corpus Slice:** `abnerh/TORGO-database` (`{len(dataset)}` utterances: `{dys_count}` dysarthria + `{ctl_count}` control across `{len(speakers_distinct)}` offset strata, `SNR = {EVAL_SNR_DB:+.1f} dB` deterministic room+alarm mix)  ",
+        f"**Validation Scheme:** {validation_scheme}  ",
+        "**Calibration & Artifacts:** Pure out-of-fold `gemini-decision-2` threshold fitting using production `DECISION_QUESTIONS`; `0` raw `.wav`/`.pos` files committed.",
         "",
         "## 1. 4-Arm Comparison Results",
         "",
-        "| Arm | Speaker-Macro WER | Recall@3 | NPR (`k/n`, 95% Wilson CI) | USOR | OOF ECE | OOF Brier | p50 / p95 Latency (ms) |",
-        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "| Arm | Stratum-Macro WER | Recall@3 | NPR (`k/n`, 95% Wilson CI) | USOR (`k/n`, 95% Wilson CI) | Auto-Accept Coverage | OOF ECE | OOF Brier | p50 / p95 Latency (ms) |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for arm in arms_summary:
         npr_str = (
@@ -831,11 +842,16 @@ def run_4_arm_ablation() -> dict[str, Any]:
             if arm["negation_preservation_rate"] is not None
             else "—"
         )
+        usor_str = (
+            f"{arm['unconfirmed_silent_overwrite_rate']:.4f} ({arm['usor_k_n']}, "
+            f"[{arm['usor_ci_95'][0]:.3f}, {arm['usor_ci_95'][1]:.3f}])"
+        )
+        cov_str = f"{arm['auto_accept_coverage']:.3f} ({arm['auto_accept_k_n']})"
         ece_str = f"{arm['oof_ece']:.4f}" if arm["oof_ece"] is not None else "—"
         brier_str = f"{arm['oof_brier']:.4f}" if arm["oof_brier"] is not None else "—"
         report_lines.append(
             f"| {arm['label']} | {arm['speaker_macro_wer']:.4f} | {arm['recall_at_3']:.4f} | "
-            f"{npr_str} | {arm['unconfirmed_silent_overwrite_rate']:.4f} | {ece_str} | {brier_str} | "
+            f"{npr_str} | {usor_str} | {cov_str} | {ece_str} | {brier_str} | "
             f"{arm['latency_p50_ms']} / {arm['latency_p95_ms']} |"
         )
 
@@ -846,24 +862,25 @@ def run_4_arm_ablation() -> dict[str, Any]:
             "",
             f"- **TORGO Citation:** {CITATION_TORGO}",
             f"- **CREMA-D Citation (Track B demo-safe AV):** {CITATION_CREMAD}",
-            "- **Baseline Context (`arXiv:2512.17474v2`, `arXiv:2411.00980v2`):** Commercial ASR and default MLLMs exceed `51%` WER on severe dysarthric speech, and prompt overlap across TORGO speakers inflates scores unless prompts and speaker folds are tracked explicitly (`prompt_overlap_across_folds_count = "
+            "- **Baseline Context (`arXiv:2512.17474v2`, `arXiv:2411.00980v2`):** Commercial ASR and default MLLMs exceed `51%` WER on severe dysarthric speech, and prompt overlap across TORGO speakers inflates scores unless prompts and strata are tracked explicitly (`prompt_overlap_across_folds_count = "
             + f"{prompt_overlap_count}`).",
-            "- **Lip-Kinematics Provenance Note:** Because the Hugging Face `abnerh/TORGO-database` mirror omits the raw UofT Carstens AG500 `.pos` coil files, `eval/run_ablation.py` verifies `eval/ag500_pos.py` on viseme-aligned synthetic `336`-byte/frame AG500 `.pos` buffers (strict many-to-one phoneme-to-viseme mapping with zero text leaked) paired with the real `TORGO` audio waveforms.",
-            "- **Free-Tier Quota & Latency Note:** `gemini-helium` enforces a 20 RPD Free-Tier cap (exhausted during Arm 2/3 probing), so Arms 3 and 4 were executed uniformly on Free-Tier `gemini-3.5-flash-lite` + `gemini-decision-2`. Observed `p95` latencies (`50.8s` / `54.4s`) include 15-RPM `429` backoff sleeps during parallel bursts; warm round-trip median latency (`p50`) is `1.5–1.6s`. Crucially, Arm 4's `gemini-decision-2` + OOF abstention gate cuts Unconfirmed Silent-Overwrite Rate (`USOR`) by **15x** (`0.6250 -> 0.0417`) even when raw numeric lip JSON slightly shifts `3.5-flash-lite` top-1 candidate ordering.",
+            "- **HF Mirror Limitations (Audio-Only & Unverified Speaker IDs):** The Hugging Face `abnerh/TORGO-database` mirror strips original `F01..M05` speaker IDs, `micType` labels, and UofT `.pos` articulatory files. Accordingly, Arm 4 evaluates **target-blind audio selective abstention** (`Arm 3` audio candidates + PCM waveform envelope cues -> production `DECISION_QUESTIONS` on `gemini-decision-2` -> pure out-of-fold `tau`), leaving physical 30-FPS lip-movement fusion to the live browser MediaPipe pipeline (not fabricated on audio-only TORGO).",
+            "- **Free-Tier Quota & Latency Note:** `gemini-helium` enforces a 20 RPD Free-Tier cap (exhausted during Arm 2/3 probing), so Arms 3 and 4 were executed uniformly on Free-Tier `gemini-3.5-flash-lite` + `gemini-decision-2`. Observed `p95` latencies include 15-RPM `429` backoff sleeps during parallel bursts; warm median latency (`p50`) is ~`1.6 s`.",
             "",
-            "## 3. Intra-Viseme `/p, b, m/` Honesty Limit Analysis",
+            "## 3. Post-Hoc Intra-Viseme `/p, b, m/` Slice Analysis",
             "",
             summary["intra_viseme_honesty_note"],
             "",
         ]
     )
     if intra_cases:
-        report_lines.append("| Utterance | Speaker (Severity) | Reference | Arm 1 Top-1 | Arm 4 Top-3 Candidates | Arm 4 Policy |")
-        report_lines.append("| --- | --- | --- | --- | --- | --- |")
+        report_lines.append("| Utterance | Stratum (Severity) | Reference | Arm 1 Top-1 | Arm 4 Candidates | Risk / OOF Tau | Arm 4 Policy |")
+        report_lines.append("| --- | --- | --- | --- | --- | ---: | --- |")
         for c in intra_cases:
             report_lines.append(
                 f"| `{c['utterance_id']}` | `{c['speaker_id']}` ({c['severity']}) | `{c['reference']}` | "
-                f"`{c['arm1_top1']}` | {', '.join(f'`{x}`' for x in c['arm4_candidates'])} | `{c['arm4_action']}` |"
+                f"`{c['arm1_top1']}` | {', '.join(f'`{x}`' for x in c['arm4_candidates'])} | "
+                f"{c['arm4_risk_score']:.3f} / {c['arm4_oof_tau']:.3f} | `{c['arm4_action']}` |"
             )
 
     (RESULTS_DIR / "ablation_report.md").write_text("\n".join(report_lines) + "\n", encoding="utf-8")

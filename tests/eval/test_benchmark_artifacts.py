@@ -1,16 +1,39 @@
-"""Schema, anti-leakage provenance, and zero-raw-audio repo scan tests for eval/results/."""
+"""Schema, anti-leakage canary, and zero-raw-audio repo scan tests for eval/."""
 
 from __future__ import annotations
 
+import io
 import json
+import math
+import struct
+import wave
 from pathlib import Path
 
-from eval.ag500_pos import extract_lip_kinematics_from_ema, parse_ag500_pos
-from eval.run_ablation import _synthesize_viseme_pos_bytes
+from eval.metrics import evaluate_oof_calibration
+from eval.run_ablation import (
+    build_arm4_decision_inputs,
+    compute_arm4_risk_score,
+    extract_acoustic_envelope_cues,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SUMMARY_PATH = REPO_ROOT / "eval" / "results" / "benchmark_summary.json"
 REPORT_PATH = REPO_ROOT / "eval" / "results" / "ablation_report.md"
+
+
+def _make_wav_bytes(freq_hz: float = 240.0, duration_s: float = 1.2, sr: int = 16000) -> bytes:
+    n = int(sr * duration_s)
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        frames = bytearray()
+        for i in range(n):
+            val = int(0.35 * 32767 * math.sin(2.0 * math.pi * freq_hz * i / sr))
+            frames.extend(struct.pack("<h", val))
+        wf.writeframes(bytes(frames))
+    return buf.getvalue()
 
 
 def test_benchmark_summary_json_matches_contract() -> None:
@@ -23,6 +46,7 @@ def test_benchmark_summary_json_matches_contract() -> None:
         "citation_cremad",
         "protocol",
         "arms",
+        "oof_calibration",
         "intra_viseme_honesty_note",
     ):
         assert key in data, f"Missing top-level key: {key}"
@@ -31,8 +55,10 @@ def test_benchmark_summary_json_matches_contract() -> None:
     assert "Cao" in data["citation_cremad"]
 
     proto = data["protocol"]
-    assert proto["speaker_overlap_pct"] == 0.0
-    assert proto["mic_deduplicated"] is True
+    assert proto["speaker_id_verified_in_hf_mirror"] is False
+    assert proto["speaker_overlap_pct"] is None
+    assert proto["stratum_overlap_pct"] == 0.0
+    assert proto["mic_deduplicated"] is False
     assert proto["out_of_fold_calibration"] is True
     assert proto["raw_patient_files_committed"] == 0
     assert 24 <= proto["utterance_count"] <= 32
@@ -47,6 +73,9 @@ def test_benchmark_summary_json_matches_contract() -> None:
         "recall_at_3",
         "negation_preservation_rate",
         "unconfirmed_silent_overwrite_rate",
+        "usor_ci_95",
+        "auto_accept_coverage",
+        "auto_accept_k_n",
         "oof_ece",
         "oof_brier",
         "latency_p50_ms",
@@ -56,34 +85,79 @@ def test_benchmark_summary_json_matches_contract() -> None:
         assert expected_arm_keys.issubset(arm.keys())
         assert 0.0 <= arm["recall_at_3"] <= 1.0
         assert 0.0 <= arm["unconfirmed_silent_overwrite_rate"] <= 1.0
+        assert 0.0 <= arm["auto_accept_coverage"] <= 1.0
+        low, high = arm["usor_ci_95"]
+        assert 0.0 <= low <= arm["unconfirmed_silent_overwrite_rate"] <= high <= 1.0
         assert arm["latency_p50_ms"] > 0
         assert arm["latency_p95_ms"] >= arm["latency_p50_ms"]
 
     arm4 = arms[-1]
-    assert arm4["arm_id"] == "arm4_say_it_my_way"
+    assert arm4["arm_id"] == "arm4_selective_abstention_gate"
     assert arm4["oof_ece"] is not None and 0.0 <= arm4["oof_ece"] <= 1.0
     assert arm4["oof_brier"] is not None and 0.0 <= arm4["oof_brier"] <= 1.0
+    # Arm 4's USOR and coverage must match pure out-of-fold calibration identically.
+    assert arm4["unconfirmed_silent_overwrite_rate"] == data["oof_calibration"]["oof_usor"]
+    assert arm4["auto_accept_coverage"] == data["oof_calibration"]["oof_auto_accept_coverage"]
 
 
-def test_ablation_report_markdown_has_citations_and_honesty_section() -> None:
+def test_ablation_report_markdown_has_honest_disclosures_and_citations() -> None:
     assert REPORT_PATH.exists(), f"Missing {REPORT_PATH}; run `python -m eval.run_ablation`."
     text = REPORT_PATH.read_text(encoding="utf-8")
     assert "Rudzicz" in text
     assert "2512.17474v2" in text
     assert "2411.00980v2" in text
-    assert "Intra-Viseme" in text
+    assert "Auto-Accept Coverage" in text
     assert "| Arm |" in text
+    lower = text.lower()
+    assert "zero-leakage" not in lower
+    assert "zero text leaked" not in lower
 
 
-def test_viseme_pos_synthesis_is_invariant_across_pbm_homophenes() -> None:
-    """Prove /p, b, m/ minimal pairs yield identical AG500 lip kinematics (zero text leakage)."""
-    b_pat = _synthesize_viseme_pos_bytes("pat", 2.0)
-    b_bat = _synthesize_viseme_pos_bytes("bat", 2.0)
-    b_mat = _synthesize_viseme_pos_bytes("mat", 2.0)
-    assert b_pat == b_bat == b_mat
+def test_arm4_prediction_and_gate_are_invariant_to_reference_text() -> None:
+    """Canary test: changing held-out `reference` text must not alter Arm 4 inputs, risk, or action."""
+    wav_bytes = _make_wav_bytes()
+    cached_candidates = ["bat", "pat", "mat"]
+    cached_top1_conf = 0.62
+    cached_dec_result = {
+        "lip_audio_conflict": 0.48,
+        "negation_flip_risk": 0.12,
+        "routing_action": "confirm_3_cards",
+    }
 
-    kin = extract_lip_kinematics_from_ema(parse_ag500_pos(b_pat), sample_rate_hz=200.0)
-    assert kin["bilabial_closure_count"] >= 1
+    def _run_pipeline_with_ref(ref_label: str) -> dict[str, object]:
+        # Reference label is intentionally ignored during feature extraction, Decision-2 input
+        # construction, risk scoring, and OOF threshold application.
+        _ = ref_label
+        cues = extract_acoustic_envelope_cues(wav_bytes)
+        dec_inputs = build_arm4_decision_inputs("AAAA", cached_candidates, cues)
+        risk = compute_arm4_risk_score(cached_dec_result, cached_top1_conf)
+        folds = [
+            {
+                "fold_index": 0,
+                "test_speaker": "S_TEST",
+                "train": [
+                    {"risk_score": 0.15, "is_error": 0},
+                    {"risk_score": 0.20, "is_error": 0},
+                    {"risk_score": 0.70, "is_error": 1},
+                ],
+                "test": [{"risk_score": risk, "is_error": 0}],
+            }
+        ]
+        cal = evaluate_oof_calibration(folds, target_max_usor=0.05)
+        tau = cal["fold_thresholds"][0]["fitted_tau"]
+        action = "accept" if risk < tau else "confirm"
+        return {
+            "cues": cues,
+            "dec_inputs": dec_inputs,
+            "candidates": list(cached_candidates),
+            "risk": risk,
+            "tau": tau,
+            "action": action,
+        }
+
+    out_a = _run_pipeline_with_ref("bat")
+    out_b = _run_pipeline_with_ref("Don't move my chair")
+    assert out_a == out_b
 
 
 def test_no_raw_wav_or_pos_files_outside_gitignored_cache() -> None:

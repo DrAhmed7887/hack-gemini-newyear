@@ -201,8 +201,20 @@ def compute_usor(
     Fraction of utterances where the system auto-commits (`action == "accept"`)
     AND commits a meaning-changing error.
     """
-    if not records:
-        return 0.0
+    info = compute_usor_with_ci(records, ref_key=ref_key, hyp_key=hyp_key, action_key=action_key)
+    return info["k"] / float(info["n"]) if info["n"] else 0.0
+
+
+def compute_usor_with_ci(
+    records: Sequence[dict[str, Any]],
+    ref_key: str = "reference",
+    hyp_key: str = "hypothesis",
+    action_key: str = "action",
+) -> dict[str, Any]:
+    """USOR with exact numerator/denominator and Wilson 95% CI."""
+    n = len(records)
+    if n == 0:
+        return {"k": 0, "n": 0, "rate": 0.0, "ci_low": 0.0, "ci_high": 1.0}
     silent_overwrites = 0
     for rec in records:
         action = str(rec.get(action_key, "accept"))
@@ -210,7 +222,26 @@ def compute_usor(
             str(rec.get(ref_key, "")), str(rec.get(hyp_key, ""))
         ):
             silent_overwrites += 1
-    return silent_overwrites / float(len(records))
+    low, high = wilson_ci(silent_overwrites, n)
+    return {
+        "k": silent_overwrites,
+        "n": n,
+        "rate": round(silent_overwrites / float(n), 4),
+        "ci_low": round(low, 4),
+        "ci_high": round(high, 4),
+    }
+
+
+def compute_auto_accept_coverage(
+    records: Sequence[dict[str, Any]],
+    action_key: str = "action",
+) -> dict[str, Any]:
+    """Fraction of utterances auto-accepted without speaker confirmation."""
+    n = len(records)
+    if n == 0:
+        return {"k": 0, "n": 0, "rate": 0.0}
+    accepted = sum(1 for rec in records if str(rec.get(action_key, "accept")) == "accept")
+    return {"k": accepted, "n": n, "rate": round(accepted / float(n), 4)}
 
 
 def compute_ece_and_brier(
@@ -253,7 +284,10 @@ def fit_oof_threshold(
     """Fit the `gemini-decision-2` abstention risk threshold strictly on `N-1` training folds.
 
     Selects the maximum-margin risk threshold `tau` (auto-accept only if `risk < tau`)
-    that maximizes clean auto-acceptances while keeping training USOR `<= target_max_usor`.
+    that maximizes clean auto-acceptances at positive coverage while keeping training
+    USOR `<= target_max_usor`. If no threshold meets `target_max_usor` at positive
+    coverage, falls back to minimizing regularized selective risk
+    `usor + 0.15 * (1.0 - coverage)` over positive-coverage candidate thresholds.
     """
     if len(train_risk_scores) != len(train_has_error) or not train_risk_scores:
         raise ValueError("Training risk scores and error labels must be non-empty and equal length.")
@@ -262,23 +296,45 @@ def fit_oof_threshold(
     errs = np.asarray(train_has_error, dtype=np.int64)
     n = len(scores)
 
-    # Evaluate midpoints between consecutive sorted scores plus boundaries [0.0, 1.0].
-    grid = [round(x * 0.01, 4) for x in range(101)]
+    # Candidate thresholds: dense [0, 1] grid plus midpoints between observed N-1 scores.
+    sorted_unique = sorted(set(float(s) for s in scores))
+    midpoints = [
+        0.5 * (sorted_unique[i] + sorted_unique[i + 1])
+        for i in range(len(sorted_unique) - 1)
+    ]
+    eps_above = [min(1.0, s + 1e-4) for s in sorted_unique]
+    grid = sorted(set([round(x * 0.01, 4) for x in range(101)] + midpoints + eps_above))
+
     valid_taus: list[tuple[int, int, float]] = []
+    pos_cov_stats: list[tuple[float, float, float, float]] = []
     for tau in grid:
-        accepted_errors = int(np.sum((scores < tau) & (errs == 1)))
+        accepted_mask = scores < tau
+        accepted_total = int(np.sum(accepted_mask))
+        if accepted_total == 0:
+            continue
+        accepted_errors = int(np.sum(accepted_mask & (errs == 1)))
+        accepted_clean = int(np.sum(accepted_mask & (errs == 0)))
         usor = accepted_errors / float(n)
+        coverage = accepted_total / float(n)
+        reg_risk = usor + 0.15 * (1.0 - coverage)
+        pos_cov_stats.append((reg_risk, usor, -coverage, float(tau)))
         if usor <= target_max_usor:
-            accepted_clean = int(np.sum((scores < tau) & (errs == 0)))
             valid_taus.append((accepted_clean, -accepted_errors, float(tau)))
 
-    if not valid_taus:
+    if valid_taus:
+        best_score = max((c, e) for c, e, _ in valid_taus)
+        best_taus = [t for c, e, t in valid_taus if (c, e) == best_score]
+        return float(0.5 * (min(best_taus) + max(best_taus)))
+
+    if not pos_cov_stats:
         return 0.0
 
-    best_score = max((c, e) for c, e, _ in valid_taus)
-    best_taus = [t for c, e, t in valid_taus if (c, e) == best_score]
-    # Maximum-margin midpoint of all thresholds achieving the best valid operating point.
-    return float(0.5 * (min(best_taus) + max(best_taus)))
+    # Regularized selective-risk fallback (never blindly collapses to 0% coverage).
+    min_obj = min(item[0] for item in pos_cov_stats)
+    best_fallback_taus = [
+        tau for obj, _, _, tau in pos_cov_stats if abs(obj - min_obj) <= 1e-9
+    ]
+    return float(0.5 * (min(best_fallback_taus) + max(best_fallback_taus)))
 
 
 def evaluate_oof_calibration(
@@ -298,6 +354,7 @@ def evaluate_oof_calibration(
     all_oof_labels: list[int] = []
     fold_thresholds: list[dict[str, Any]] = []
     total_test = 0
+    total_accepted = 0
     total_unconfirmed_errors = 0
 
     for fold in folds:
@@ -320,20 +377,26 @@ def evaluate_oof_calibration(
         for item in test_items:
             risk = float(item["risk_score"])
             err = int(item["is_error"])
-            # Probability of error predicted by risk gate; accuracy label = err.
             all_oof_probs.append(risk)
             all_oof_labels.append(err)
             total_test += 1
-            if risk < tau and err == 1:
-                total_unconfirmed_errors += 1
+            if risk < tau:
+                total_accepted += 1
+                if err == 1:
+                    total_unconfirmed_errors += 1
 
     ece, brier = compute_ece_and_brier(all_oof_probs, all_oof_labels, n_bins=n_bins)
     oof_usor = total_unconfirmed_errors / float(total_test) if total_test else 0.0
+    oof_cov = total_accepted / float(total_test) if total_test else 0.0
+    usor_low, usor_high = wilson_ci(total_unconfirmed_errors, total_test)
 
     return {
         "oof_ece": round(ece, 4),
         "oof_brier": round(brier, 4),
         "oof_usor": round(oof_usor, 4),
+        "oof_usor_ci_95": [round(usor_low, 4), round(usor_high, 4)],
+        "oof_auto_accept_coverage": round(oof_cov, 4),
+        "oof_auto_accept_k_n": f"{total_accepted}/{total_test}",
         "n_evaluated": total_test,
         "fold_thresholds": fold_thresholds,
     }

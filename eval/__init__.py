@@ -12,11 +12,13 @@ from eval.anti_leakage import (
     tag_prompt_overlap,
 )
 from eval.metrics import (
+    compute_auto_accept_coverage,
     compute_ece_and_brier,
     compute_npr,
     compute_recall_at_3,
     compute_speaker_macro_wer,
     compute_usor,
+    compute_usor_with_ci,
     compute_wer,
     evaluate_oof_calibration,
     fit_oof_threshold,
@@ -28,11 +30,13 @@ from eval.metrics import (
 
 __all__ = [
     "TorgoUtteranceId",
+    "compute_auto_accept_coverage",
     "compute_ece_and_brier",
     "compute_npr",
     "compute_recall_at_3",
     "compute_speaker_macro_wer",
     "compute_usor",
+    "compute_usor_with_ci",
     "compute_wer",
     "deduplicate_by_microphone",
     "evaluate_oof_calibration",

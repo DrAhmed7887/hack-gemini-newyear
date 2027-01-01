@@ -5,11 +5,13 @@ from __future__ import annotations
 import pytest
 
 from eval.metrics import (
+    compute_auto_accept_coverage,
     compute_ece_and_brier,
     compute_npr,
     compute_recall_at_3,
     compute_speaker_macro_wer,
     compute_usor,
+    compute_usor_with_ci,
     compute_wer,
     evaluate_oof_calibration,
     fit_oof_threshold,
@@ -120,3 +122,29 @@ def test_oof_threshold_fitting_never_uses_held_out_fold() -> None:
     ]
     res_mutated = evaluate_oof_calibration(mutated_folds, target_max_usor=0.05)
     assert res_mutated["fold_thresholds"][0]["fitted_tau"] == res["fold_thresholds"][0]["fitted_tau"]
+    assert "oof_auto_accept_coverage" in res
+    assert "oof_usor_ci_95" in res
+
+
+def test_fit_oof_threshold_regularized_fallback_keeps_positive_coverage() -> None:
+    # Even the lowest risk score (0.10) is an error -> no positive-coverage tau satisfies usor <= 0.05.
+    # Fallback must pick a positive-coverage threshold minimizing usor + 0.15 * (1 - coverage), not tau=0.
+    scores = [0.10, 0.20, 0.30, 0.80, 0.90]
+    errs = [1, 0, 0, 1, 1]
+    tau = fit_oof_threshold(scores, errs, target_max_usor=0.05)
+    assert tau > 0.30
+    assert tau <= 0.80
+
+    usor_ci = compute_usor_with_ci(
+        [
+            {"reference": "a", "hypothesis": "b", "action": "accept"},
+            {"reference": "c", "hypothesis": "c", "action": "accept"},
+            {"reference": "d", "hypothesis": "e", "action": "confirm"},
+        ]
+    )
+    assert usor_ci["k"] == 1
+    assert usor_ci["n"] == 3
+    cov = compute_auto_accept_coverage(
+        [{"action": "accept"}, {"action": "accept"}, {"action": "confirm"}]
+    )
+    assert cov == {"k": 2, "n": 3, "rate": pytest.approx(0.6667)}
