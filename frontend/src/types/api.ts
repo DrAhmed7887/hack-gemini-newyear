@@ -257,7 +257,7 @@ export function formatAnalysisSourceLabel(
     return `Live Gemini API (${modelUsed})`;
   }
   if (source === "recorded_real_capture") {
-    return `Recorded real capture (${modelUsed})`;
+    return `Track-B benchmark capture (${modelUsed} candidates + editorial notes)`;
   }
   if (source === "deterministic_fallback") {
     return "Offline deterministic fallback (no server key)";

@@ -845,7 +845,7 @@ def _write_track_b_markdown_report(summary: dict[str, Any]) -> None:
     lines.extend(
         [
             "",
-            "## 2. Controlled Visual Lip-Cue Gain (`Arm B2 Audio-Only` vs `Arm B3 Audio + Mouth Strip + 30-FPS Kinematics`, Exact Same `gemini-3.5-flash-lite` Model)",
+            "## 2. Controlled Modality Comparison (`Arm B2 Audio-Only` vs `Arm B3 Audio + Mouth Strip + 25-30 FPS Kinematics`, Exact Same `gemini-3.5-flash-lite` Model)",
             "",
             "| Stratum | Utterances (`n`) | Arm B2 Audio-Only WER | Arm B3 Audio-Visual WER | WER Change (`B3 - B2`) | Arm B2 Recall@3 | Arm B3 Recall@3 |",
             "| :--- | :---: | :---: | :---: | :---: | :---: | :---: |",

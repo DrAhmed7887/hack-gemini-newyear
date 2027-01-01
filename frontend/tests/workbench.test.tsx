@@ -140,7 +140,7 @@ describe("Say It My Way Workbench & Accessibility Suite", () => {
 
     expect(screen.getByRole("radio", { name: "Don't forget a jacket" })).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: "A case our system got wrong" })).toBeInTheDocument();
-    expect(screen.getByText(/Recorded real capture/i)).toBeInTheDocument();
+    expect(screen.getByText(/Track-B benchmark capture/i)).toBeInTheDocument();
     expect(screen.getByText("Negation polarity guard active")).toBeInTheDocument();
     expect(
       screen.getByAltText(/Chronological 6-frame lower-face mouth ROI strip/i)
@@ -303,7 +303,7 @@ describe("Say It My Way Workbench & Accessibility Suite", () => {
       screen.getByRole("button", { name: /None of these: ask one yes or no question/i })
     );
     expect(
-      screen.getByText("Did you say 'Don't forget a jacket'?")
+      screen.getByText("[Editorial note] Did you say 'Don't forget a jacket'?")
     ).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Yes" }));

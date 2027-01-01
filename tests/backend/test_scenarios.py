@@ -19,8 +19,8 @@ def test_five_real_starter_scenarios_present_with_one_honesty_limit_case() -> No
     assert ids == [
         "dont_forget_jacket_negation",
         "we_ll_stop_couple_minutes",
-        "maybe_tomorrow_cold",
-        "grid_bin_blue_f_rescue",
+        "grid_bin_vs_set_rescue",
+        "grid_labiodental_f_rescue",
         "grid_bilabial_pbm_limit",
     ]
 
@@ -62,7 +62,8 @@ def test_all_scenarios_enforce_recorded_provenance_no_em_dash_and_auto_voice_fal
         assert analysis.model_used in {"gemini-helium", "gemini-3.5-flash-lite", "gemini-4-hydrogen"}
         assert analysis.decision_model_used == "gemini-decision-2"
         assert analysis.decision_gate.auto_voice_allowed is False
-        assert [c.rank for c in analysis.candidates] == [1, 2, 3]
+        assert analysis.decision_gate.routing_action.probabilities == {}
+        assert analysis.viseme_rationale.startswith("[Editorial note]")
         assert 0.0 <= analysis.decision_gate.lip_audio_conflict.noul <= 1.0
         assert 0.0 <= analysis.decision_gate.negation_flip_risk.noul <= 1.0
         assert len(sc.kinematics.frames) == sc.kinematics.frame_count

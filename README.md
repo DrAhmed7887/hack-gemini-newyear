@@ -1,6 +1,6 @@
 # Say It My Way
 
-> **One-line pitch (149 chars):** When weak or slurred speech makes AI guess wrong, Say It My Way fuses voice + 30-FPS lip movement, asks for confirmation, and voices only your words.
+> **One-line pitch (142 chars):** When weak or slurred speech makes AI guess wrong, Say It My Way fuses voice + lip movement, asks for confirmation, and voices only your words.
 
 `Say It My Way` is an everyday speech-clarity and speaker-controlled
 communication repair workbench built for **Build the future with the Gemini
@@ -12,8 +12,8 @@ off-the-shelf multimodal models exceed 51% word error rate (WER) on severe
 atypical motor speech on the external `TORGO` corpus
 ([arXiv:2512.17474v2](https://arxiv.org/abs/2512.17474v2)) and commit silent,
 meaning-reversing guesses when quiet airflow drops stop consonants or negation
-words. `Say It My Way` pairs client-side **30-FPS MediaPipe `FaceLandmarker`
-lip and head kinematics** with a **zero-cost Free-Tier Gemini `v1beta` runtime**
+words. `Say It My Way` pairs client-side **MediaPipe `FaceLandmarker` lip and
+head kinematics (`25` to `60` FPS)** with a **zero-cost Free-Tier Gemini `v1beta` runtime**
 that blocks unconfirmed guesses, surfaces three motor-accessible confirmation
 cards alongside **"None of these: ask one yes or no question,"** and
 cryptographically binds speech synthesis to a single-use speaker confirmation
@@ -109,30 +109,32 @@ schema, and zero-corpus-word domain prompt (`test_b2_and_b3_prompts_contain_zero
 
 - **3-card recall vs Rank-1 WER trade-off:** Adding the 6-frame mouth strip and
   kinematics directionally lifts overall `Recall@3` from `14.6%` (`7/48`) to
-  `20.8%` (`10/48`), driven by structured `GRID` minimal pairs (`1/24 = 4.2%`
-  to `5/24 = 20.8%`) and inter-viseme contrasts (`6/40 = 15.0%` to
-  `8/40 = 20.0%`, overlapping 95% Wilson CIs at `n=48`), while Rank-1
-  `Speaker-Macro WER` shifts from `0.4479` (`B2`) to `0.4861` (`B3`; `CREMA-D`
-  `0.5347 -> 0.5903`, `GRID` `0.3611 -> 0.3819`, and `0.3333 -> 0.3333` null
-  delta on `n=8` `/b, p, m/` intra-viseme bilabial controls). Negation and
-  stop-cue preservation (`don't` on `DFA`, `stop` on `WSI`) holds at `6/8`
-  (`75.0%`, `[40.9%, 92.9%]`).
+  `20.8%` (`10/48`), with `GRID` minimal pairs rising from `4.2%` (`1/24`) to
+  `20.8%` (`5/24`) and inter-viseme contrasts from `15.0%` (`6/40`) to `20.0%`
+  (`8/40`), while `CREMA-D` `Recall@3` shifts from `25.0%` (`6/24`) to `20.8%`
+  (`5/24`, overlapping 95% Wilson CIs at `n=48`) and Rank-1 `Speaker-Macro WER`
+  shifts from `0.4479` (`B2`) to `0.4861` (`B3`; `CREMA-D` `0.5347 -> 0.5903`,
+  `GRID` `0.3611 -> 0.3819`, and `0.3333 -> 0.3333` null delta on `n=8`
+  `/b, p, m/` intra-viseme bilabial controls). Negation and stop-cue
+  preservation (`don't` on `DFA`, `stop` on `WSI`) holds at `6/8` (`75.0%`,
+  `[40.9%, 92.8%]`).
 - **Selective confirmation gate (`Arm B4`):** Because static keyframes broaden
   3-card candidate recall without eliminating Rank-1 errors (`93.8%` ungated
   `USOR`), `Arm B4` (`gemini-decision-2` pure 8-fold LOSO OOF gate) reduces
   `Unconfirmed Silent-Overwrite Rate` (`USOR`) from `87.5%` (`42/48` on `B1`)
   and `93.8%` (`45/48` on `B3`) down to **`4.2%` (`2/48`, 95% Wilson CI
-  `[1.2%, 14.0%]`)** at `8.3%` (`4/48`) auto-accept coverage. Click-1 starter
-  captures are packaged deterministically from the exact `+0.5 dB / 1750 Hz`
-  Track-B artifacts by `eval/build_real_demo_assets.py`. Full details appear in
-  `eval/results/track_b_av_report.md`.
+  `[1.1%, 14.0%]`)** at `8.3%` (`4/48`) auto-accept coverage. Click-1 starter
+  captures package verbatim Track-B `Arm B3` candidates and `Arm B4`
+  `gemini-decision-2` scores (with `[Editorial note]` captions) from five
+  `+0.5 dB / 1750 Hz` clips via `eval/build_real_demo_assets.py`. Full details
+  appear in `eval/results/track_b_av_report.md`.
 
 | Track-B experimental arm (`n=48`, 8-fold LOSO, `0.0%` speaker overlap) | Speaker-macro WER | Exact top-1 | Recall@3 | Negation / stop preservation (`k/n`, 95% CI) | Auto-accept coverage | Unconfirmed silent-overwrite rate (`USOR`, 95% CI) | OOF ECE / Brier | Median `p50` latency |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **Arm B1:** Audio-only ASR top-1 (`gemini-transcribe-1`, `0` visual frames) | `0.6042` | `12.5%` | `16.7%` | `0.750` (`6/8`, `[0.409, 0.929]`) | `1.000` (`48/48`) | `0.8750` (`42/48`, `[0.753, 0.941]`) | `—` | `3,291 ms` |
-| **Arm B2:** Audio-only multimodal top-3 (`gemini-3.5-flash-lite`, `0` visual frames) | `0.4479` | `8.3%` | `14.6%` | `0.750` (`6/8`, `[0.409, 0.929]`) | `1.000` (`48/48`) | `0.9167` (`44/48`, `[0.805, 0.967]`) | `—` | `7,522 ms` |
-| **Arm B3:** Audio + real 6-frame mouth-ROI strip + 25-30 FPS kinematics (`gemini-3.5-flash-lite`) | `0.4861` | `6.2%` | **`20.8%`** | `0.750` (`6/8`, `[0.409, 0.929]`) | `1.000` (`48/48`) | `0.9375` (`45/48`, `[0.832, 0.979]`) | `—` | `7,659 ms` |
-| **Arm B4:** `Say It My Way` (`Arm B3` + `gemini-decision-2` 8-fold LOSO OOF gate) | `0.4861` | `6.2%` | **`20.8%`** | `0.750` (`6/8`, `[0.409, 0.929]`) | `0.083` (`4/48`) | **`0.0417` (`2/48`, `[0.012, 0.140]`)** | `0.4600` / `0.2466` | `8,779 ms` |
+| **Arm B1:** Audio-only ASR top-1 (`gemini-transcribe-1`, `0` visual frames) | `0.6042` | `12.5%` | `16.7%` | `0.750` (`6/8`, `[0.409, 0.928]`) | `1.000` (`48/48`) | `0.8750` (`42/48`, `[0.753, 0.941]`) | `—` | `3,291 ms` |
+| **Arm B2:** Audio-only multimodal top-3 (`gemini-3.5-flash-lite`, `0` visual frames) | `0.4479` | `8.3%` | `14.6%` | `0.750` (`6/8`, `[0.409, 0.928]`) | `1.000` (`48/48`) | `0.9167` (`44/48`, `[0.805, 0.967]`) | `—` | `7,522 ms` |
+| **Arm B3:** Audio + real 6-frame mouth-ROI strip + 25-30 FPS kinematics (`gemini-3.5-flash-lite`) | `0.4861` | `6.2%` | **`20.8%`** | `0.750` (`6/8`, `[0.409, 0.928]`) | `1.000` (`48/48`) | `0.9375` (`45/48`, `[0.832, 0.979]`) | `—` | `7,659 ms` |
+| **Arm B4:** `Say It My Way` (`Arm B3` + `gemini-decision-2` 8-fold LOSO OOF gate) | `0.4861` | `6.2%` | **`20.8%`** | `0.750` (`6/8`, `[0.409, 0.928]`) | `0.083` (`4/48`) | **`0.0417` (`2/48`, `[0.011, 0.140]`)** | `0.4600` / `0.2466` | `8,779 ms` |
 
 ### Track-A supplementary dysarthric audio benchmark (`TORGO`, `n=24`)
 

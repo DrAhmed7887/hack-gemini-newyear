@@ -711,9 +711,12 @@ class GeminiService:
             {
                 "type": "text",
                 "text": (
-                    "Analyze this adult speaker's audio and 30-FPS lip/head kinematics "
-                    "to produce 3 everyday candidate phrases, a concise viseme_rationale, "
-                    "and 1 binary yes/no repair question.\n"
+                    "Treat the speech audio as your primary acoustic anchor, and use the "
+                    "chronological mouth-ROI strip plus 25-to-30-FPS lip/head kinematics "
+                    "strictly to disambiguate muffled consonants and vowels. Spell single "
+                    "digits 0-9 as English words ('zero' through 'nine'), produce 3 distinct "
+                    "ranked candidate transcriptions, a concise viseme_rationale, and 1 binary "
+                    "yes/no repair question.\n"
                     f"Kinematics JSON:\n{json.dumps(kinematic_summary)}"
                 ),
             }

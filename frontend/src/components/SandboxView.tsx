@@ -140,7 +140,7 @@ export function SandboxView({
     if (!scenario) return;
     setIsLiveChecking(true);
     setLiveCheckStatus(
-      "Sending real 16 kHz speech WAV, 6-frame mouth-ROI strip, and 30-FPS kinematics (zero hints) to POST /api/analyze..."
+      "Sending real 16 kHz speech WAV, 6-frame mouth-ROI strip, and 25-to-30-FPS kinematics (zero hints) to POST /api/analyze..."
     );
     setVoiceError(null);
     try {
@@ -338,7 +338,7 @@ export function SandboxView({
       <div className="space-y-3 pt-2">
         <h1 className="hero-headline">AI should never put wrong words in your mouth.</h1>
         <p className="type-body prose-measure m-0" style={{ color: "var(--text-muted)" }}>
-          For adults (18+) with quiet or slurred speech, fusing voice and 30-FPS lip movement
+          For adults (18+) with quiet or slurred speech, fusing voice and 25-to-30-FPS lip movement
           confirms your exact words before speaking.
         </p>
       </div>
@@ -497,9 +497,9 @@ export function SandboxView({
           </div>
         </section>
 
-        {/* Right Column (7 cols): Say It My Way (Audio + 30-FPS Lip Movement) */}
+        {/* Right Column (7 cols): Say It My Way (Audio + Lip Movement) */}
         <section
-          aria-label="Say It My Way audio and 30-FPS lip movement"
+          aria-label="Say It My Way audio and lip movement"
           className="lg:col-span-7 min-w-0 rounded-xl p-6 flex flex-col justify-between gap-5"
           style={{
             backgroundColor: "var(--bg-surface)",
@@ -510,7 +510,7 @@ export function SandboxView({
             <div className="flex flex-wrap xl:flex-nowrap items-start justify-between gap-3">
               <div className="space-y-1 min-w-0">
                 <h2 className="type-heading m-0" style={{ color: "var(--text-primary)" }}>
-                  Say It My Way: audio + 30-FPS lip movement
+                  Say It My Way: audio + lip movement
                 </h2>
                 <p className="type-sm m-0" style={{ color: "var(--text-muted)" }}>
                   Lip closures and head motion catch conflicts before any word is spoken.
@@ -584,8 +584,9 @@ export function SandboxView({
         </section>
       </div>
 
-      {/* Actionable Routing Banner when highlight_negation_guard triggers */}
-      {routingChoice === "highlight_negation_guard" && (
+      {/* Actionable Routing Banner when highlight_negation_guard or high negation_flip_risk triggers */}
+      {(routingChoice === "highlight_negation_guard" ||
+        activeAnalysis.decision_gate.negation_flip_risk.noul >= 0.70) && (
         <div
           role="region"
           aria-label="Negation polarity guard"
@@ -631,7 +632,9 @@ export function SandboxView({
         isRepairLoading={isRepairLoading}
         repairStatusNote={repairNote}
         showSandboxGestureControls={true}
-        autoOpenBinaryRepair={routingChoice === "binary_yes_no_first"}
+        autoOpenBinaryRepair={
+          routingChoice === "binary_yes_no_first" || scenario.is_honesty_limit_case
+        }
         onStartLiveVoiceRepair={() =>
           onRequestLiveRepair({
             sessionNonce: activeAnalysis.session_nonce,
