@@ -1,6 +1,8 @@
 # Product & Engineering Spec — `Say It My Way` (Audio + 30-FPS Lip-Movement Edition)
 
-**Status:** G0 LOCKED (December 31, 2026)  
+> **Planning document, superseded by [`README.md`](README.md).** Retained for historical design context; current benchmarks, models, setup steps, and safety disclosures live in `README.md`.
+
+**Status:** G0 LOCKED (December 31, 2026 — superseded by `README.md`)  
 **Event:** Build the future with the Gemini API: New Year Virtual Hackathon (Google DeepMind x Cerebral Valley)  
 **Submission Portal:** https://cerebralvalley.ai/e/gemini-new-year-hackathon/hackathon/submit  
 **Deadline:** **Mon Jan 11, 2027 08:59 CET / 07:59 UTC** (`Sun Jan 10 11:59 PM PT`) · **Internal submit-by:** **Sat Jan 9, 2027 21:00 CET**  
@@ -17,7 +19,7 @@
   - Helps **adults (18+) with quiet, slurred, or atypical motor speech** communicate everyday needs clearly at **home, work, or with a helper/caregiver** — without pre-recording 500 enrollment phrases and without voice AI silently putting wrong words in their mouth.
   - Everyday demo pairs (non-diagnostic, zero medical advice): **`"Don't move my chair — my heel hurts"`** vs. **`"Move me — I'm hot"`**, **`"Water, not coffee"`**, **`"More pillows"`** vs. **`"No"`**.
 - **Scientific motivation (`docs/research/05_*`):**
-  - Published benchmarks show audio-only `Whisper` reaches **39.56% WER** cross-etiology on `TORGO` and **~45% to >50% WER** on severe `UASpeech`, while communication breakdowns carry an **adjusted OR = 3.00** for preventable adverse events (Bartlett et al. 2008, `PMID: 18519903`) and **>1/3** failed pain exchanges (Happ et al. 2011, `PMID: 21364051`).
+  - Published benchmarks show audio-only `Whisper` reaches **39.56% WER** cross-etiology on `TORGO` and **~45% to >50% WER** on severe `UASpeech`.
   - **30-FPS lip movement** resolves bilabial closure (`/p, b, m/`), labiodental (`/f, v/`), lip rounding (`/w, u, o/` vs. spread `/i, e/`), and head-shake negation cues lost in weak airflow.
   - Unlike Google *Project Relate* (`~500` enrollment phrases, Android-only), `Say It My Way` works **cold (zero enrollment)**.
 

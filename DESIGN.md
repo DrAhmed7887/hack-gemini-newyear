@@ -80,7 +80,7 @@ All text/surface pairings meet or exceed **WCAG 2.2 AA (`>= 4.5:1`)**, with conf
 
 - **Transitions:** Explicit properties only (`transition: border-color 160ms cubic-bezier(0.22, 1, 0.36, 1), background-color 160ms cubic-bezier(0.22, 1, 0.36, 1), transform 160ms cubic-bezier(0.22, 1, 0.36, 1)`). Never use `transition: all`.
 - **Lip-Contour Canvas Animation:** Smooth `requestAnimationFrame` 30-FPS playback synchronized to the utterance timeline cursor, highlighting the `0.14s` bilabial closure window. Under `@media (prefers-reduced-motion: reduce)`, step cleanly to the peak keyframe without continuous oscillation.
-- **Camera & Mic Privacy State:** Never auto-start camera or microphone on page load. Show a clear one-line consent notice (`"Camera landmarks run locally in your browser; when you analyze or repair, short audio and optional mouth crops are processed by the Gemini API (store=False, not stored by this app)."`), an active recording indicator when push-to-speak is pressed, and an immediate `Stop` action that calls `track.stop()` and removes video tracks.
+- **Camera & Mic Privacy State:** Never auto-start camera or microphone on page load. Show a clear consent notice (`"Camera landmarks run locally in your browser; when you analyze or repair, short audio and optional mouth crops are processed by the Gemini API (store=False, not stored by this app). This demo uses the Gemini free tier. Google may use submitted audio and images to improve its products. Do not submit confidential or patient information."`), an active recording indicator when push-to-speak is pressed, and an immediate `Stop` action that calls `track.stop()` and removes video tracks.
 
 ## 7. Do's & Don'ts
 

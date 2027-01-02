@@ -6,7 +6,7 @@
 - **Verified Speaker Overlap:** `0.0%` across `8` disjoint speakers (`n=48` real video utterances: `24` CREMA-D + `24` GRID)
 - **MediaPipe FaceLandmarker Detection Rate:** `100.00%` of video frames
 - **Acoustic Condition:** Deterministic speech-band room/babble noise at `SNR = +0.5 dB` + `1750 Hz` high-frequency consonant roll-off
-- **Raw Participant Video/Audio Committed to Git:** `0`
+- **Standalone Raw Media Files Committed to Git:** `0` (`5` licensed `CREMA-D` / `GRID` excerpts embedded as base64 in `backend/real_demo_assets.json` for Click-1 replay)
 
 ## 1. Paired 4-Arm Audio-Visual Results (`n=48`, 8-Fold LOSO)
 
@@ -28,7 +28,7 @@
 
 ## 3. Articulatory Honesty Boundary (`/b, p, m/` Bilabial Homophenes)
 
-Controlled paired modality check (exact same gemini-3.5-flash-lite model & domain prompt, zero corpus example words): on CREMA-D everyday sentences (n=24, 29.97 FPS), adding the 6-frame mouth-ROI strip + MediaPipe kinematics changes WER from 0.535 to 0.590 and Recall@3 from 25.0% to 20.8%; on fast 25-FPS GRID commands (n=24), WER shifts from 0.361 to 0.382 (and 0.333 to 0.333 on n=8 intra-viseme /b, p, m/ bilabial controls where external lip seals are identical). Arm B4's out-of-fold gemini-decision-2 gate reduces Unconfirmed Silent-Overwrite Rate (USOR) to 4.2% (2/48) by routing ambiguous items to speaker confirmation.
+Controlled paired modality check (exact same gemini-3.5-flash-lite model & domain prompt, zero corpus example words): on CREMA-D everyday sentences (n=24, 29.97 FPS), adding the 6-frame mouth-ROI strip + MediaPipe kinematics changes WER from 0.535 to 0.590 and Recall@3 from 25.0% to 20.8%; on fast 25-FPS GRID commands (n=24), WER shifts from 0.361 to 0.382 (and 0.333 to 0.333 on n=8 intra-viseme /b, p, m/ bilabial controls where external lip seals are identical). Arm B4's out-of-fold gemini-decision-2 gate reduces Unconfirmed Silent-Overwrite Rate (USOR) to 4.2% (2/48) at 8.3% (4/48) auto-accept coverage by routing 44/48 ambiguous items to speaker confirmation; of the 4 auto-accepted clips, 2 were wrong (50%), so the USOR drop comes from sending 44/48 clips to confirmation rather than better recognition.
 
 ## 4. Citations & Licenses
 
