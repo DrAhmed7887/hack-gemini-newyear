@@ -34,7 +34,7 @@ Response `200 OK`:
     "confirmed_tts": "gemini-3.8-flash-lite-tts"
   },
   "store_policy": false,
-  "live_quota_remaining_today": 20
+  "live_quota_remaining_today": 18
 }
 ```
 
@@ -54,7 +54,7 @@ Returns the 5 Click-1 Mute-Safe Sandbox scenarios (4 everyday adult 18+ disambig
         "failure_mode": "Weak nasal negation ('don't') dropped under noise -> polarity inverted into opposite action."
       },
       "duration_ms": 2400,
-      "bilabial_Window_ms": [420, 560],
+      "bilabial_window_ms": [420, 560],
       "kinematics": {
         "fps": 30,
         "frame_count": 72,
@@ -84,8 +84,9 @@ Returns the 5 Click-1 Mute-Safe Sandbox scenarios (4 everyday adult 18+ disambig
       "precomputed_analysis": {
         "session_nonce": "demo_dont_forget_jacket_negation",
         "source": "recorded_real_capture",
-        "model_used": "gemini-helium",
+        "model_used": "gemini-3.5-flash-lite",
         "decision_model_used": "gemini-decision-2",
+        "candidate_set_token": "<server-signed HMAC-SHA256 token>",
         "candidates": [
           {
             "id": "cand_1",
@@ -163,7 +164,8 @@ Request JSON:
   "session_nonce": "abc123...",
   "candidate_id": "cand_1",
   "confirmed_text": "Don't move my chair, my heel hurts.",
-  "confirmation_method": "tap"
+  "confirmation_method": "tap",
+  "candidate_set_token": "<token from /api/scenarios or /api/analyze>"
 }
 ```
 (`confirmation_method` enum: `"tap" | "keyboard" | "head_nod" | "binary_repair_confirm"`)
@@ -202,7 +204,7 @@ Response `200 OK`:
 ```
 
 ### 2.6 `POST /api/live-session` (Click-2 Opt-In Ephemeral WebRTC Token)
-Reserved strictly for explicit Click-2 `"Start Live Voice Repair"` (`models/gemini-live-1`, `5 RPM / 20 RPD / 5 concurrent` Free Tier).
+Reserved strictly for explicit Click-2 `"Start Live Voice Repair"` (`models/gemini-live-1`, `5 RPM / 20 RPD / 5 concurrent` Free Tier; default server budget guard `18 RPD`).
 Request JSON:
 ```json
 {
@@ -212,7 +214,8 @@ Request JSON:
     "Don't move my chair, my heel hurts.",
     "Don't move me yet, wait a minute.",
     "Move my chair closer, please."
-  ]
+  ],
+  "candidate_set_token": "<token from /api/scenarios or /api/analyze>"
 }
 ```
 Response `200 OK` (when quota available):
@@ -223,7 +226,7 @@ Response `200 OK` (when quota available):
   "auth_token": "auth_tokens/...",
   "model_used": "gemini-live-1",
   "api_version": "v1beta",
-  "live_quota_remaining_today": 19,
+  "live_quota_remaining_today": 17,
   "fallback_endpoint": "/api/repair-turn"
 }
 ```
@@ -250,7 +253,8 @@ Request JSON:
     "Don't move me yet, wait a minute.",
     "Move my chair closer, please."
   ],
-  "extra_hint": null
+  "extra_hint": null,
+  "candidate_set_token": "<token from /api/scenarios or /api/analyze>"
 }
 ```
 Response `200 OK`:
@@ -263,7 +267,8 @@ Response `200 OK`:
     { "id": "rep_3", "rank": 3, "text": "Please stop touching my chair.", "viseme_match_note": "Urgent chair refusal." }
   ],
   "followup_yes_no_question": "Does your heel hurt right now?",
-  "model_used": "gemini-helium"
+  "model_used": "gemini-helium",
+  "candidate_set_token": "<refreshed server-signed HMAC-SHA256 token>"
 }
 ```
 

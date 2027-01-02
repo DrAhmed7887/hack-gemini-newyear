@@ -33,7 +33,7 @@
   <text class="code" x="112" y="276">MediaPipe FaceLandmarker</text>
   <text class="b" x="112" y="312">• 16 kHz mono PCM WAV</text>
   <text class="b" x="112" y="344">• 25–60 FPS WASM lip seals</text>
-  <text class="b" x="112" y="376">• 6-frame mouth-ROI strip</text>
+  <text class="b" x="112" y="376">• 6-frame strip (3 live)</text>
   <text class="b" x="112" y="408">• Continuous video stays local</text>
 
   <!-- Step 2: Parallel Multimodal & Decision Gate -->
@@ -72,7 +72,8 @@
 
   <!-- Measured Outcome Bar -->
   <rect class="box-green" x="88" y="744" width="1424" height="80" rx="14" />
-  <text class="h" x="116" y="793">8-Fold LOSO Real AV Benchmark (CREMA-D + GRID, n=48): USOR 87.5% → 4.2% · GRID Minimal-Pair Recall@3 4.2% → 20.8% · TORGO (n=24) USOR 62.5% → 8.3%</text>
+  <text class="b" x="800" y="776" text-anchor="middle" font-weight="700" fill="#0B1320">8-Fold LOSO Real AV (CREMA-D + GRID, n=48): USOR 87.5% → 4.2% at 8.3% coverage · GRID Recall@3 4.2% → 20.8%</text>
+  <text class="b" x="800" y="806" text-anchor="middle">TORGO Audio-Only (n=24): USOR 62.5% → 8.3% at 16.7% coverage (2/4 auto-accepted clips wrong in both benchmarks)</text>
 
   <!-- Arrows -->
   <line class="arrow" x1="408" y1="326" x2="462" y2="326" />
